@@ -562,7 +562,7 @@ internal class ResonanceFieldRenderer {
 
             val frameTop = resonanceMarkFrameColor(dark, wc, top = true)
             val frameBottom = resonanceMarkFrameColor(dark, wc, top = false)
-            markPaint.shader = LinearGradient(cy - 2.5f * mu, cy + 2.5f * mu, argb(frameTop[0], frameTop[1], frameTop[2], markAlpha), argb(frameBottom[0], frameBottom[1], frameBottom[2], markAlpha), Shader.TileMode.CLAMP)
+            markPaint.shader = LinearGradient(cx, cy - 2.5f * mu, cx, cy + 2.5f * mu, argb(frameTop[0], frameTop[1], frameTop[2], markAlpha), argb(frameBottom[0], frameBottom[1], frameBottom[2], markAlpha), Shader.TileMode.CLAMP)
             val framePath = Path().apply {
                 fillType = Path.FillType.EVEN_ODD
                 addRect(cx - 2f * mu, cy - 2.5f * mu, cx + 2f * mu, cy + 2.5f * mu, Path.Direction.CW)
