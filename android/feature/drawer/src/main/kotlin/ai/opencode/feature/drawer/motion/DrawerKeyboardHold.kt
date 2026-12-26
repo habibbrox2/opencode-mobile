@@ -34,6 +34,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import ai.opencode.core.ui.registerTouchExploration
 
 /**
  * The composer keeps its focus while the drawer moves. Apps can't move the IME's window sideways,
@@ -591,11 +592,10 @@ fun rememberDrawerKeyboardHold(monitor: DrawerKeyboardMonitor? = null): DrawerKe
     val follower = remember(view) { ImeFollower(view) }
     if (hold.follower !== follower) hold.follower = follower
     val accessibility = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
-    DisposableEffect(hold, accessibility) {
+    DisposableEffect(hold, accessibility, context) {
         hold.followsCard = accessibility?.isTouchExplorationEnabled != true
-        val listener = AccessibilityManager.TouchExplorationStateChangeListener { hold.followsCard = !it }
-        accessibility?.addTouchExplorationStateChangeListener(listener)
-        onDispose { accessibility?.removeTouchExplorationStateChangeListener(listener) }
+        val unregister = registerTouchExploration(context, accessibility) { hold.followsCard = !it }
+        onDispose { unregister() }
     }
     hold.ime = remember(keyboard) {
         keyboard?.let {

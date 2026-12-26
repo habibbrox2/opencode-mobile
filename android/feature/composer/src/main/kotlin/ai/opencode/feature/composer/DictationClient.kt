@@ -518,7 +518,15 @@ private class SpeechSetup(private val context: Context) {
     }
 
     /** What the recognizer supports, or nil when it can't say (dictation then tries the current language). */
-    private suspend fun support(onDevice: Boolean): RecognitionSupport? = withContext(Dispatchers.Main) {
+    private suspend fun support(onDevice: Boolean): RecognitionSupport? {
+        // checkRecognitionSupport is API 33; below it the language list is unknown and setup
+        // falls back to the current language.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return support33(onDevice)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private suspend fun support33(onDevice: Boolean): RecognitionSupport? = withContext(Dispatchers.Main) {
         val recognizer = if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
         try {
             suspendCancellableCoroutine { continuation ->

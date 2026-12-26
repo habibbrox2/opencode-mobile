@@ -68,4 +68,25 @@ class AgentRevealAndOrbModelTests {
     // analyticalInnerGlowShaderMatchesExponentialFalloffAndCorners: dropped. It samples the Metal
     // `agentMessageRevealGlow` shader through a CPU reference; Android's port is an AGSL
     // `RuntimeShader`, which only a device's GPU can evaluate (not a JVM unit test).
+
+    /** The Canvas fallback's edge falloff (API 31-32) follows the same exponential. */
+    @Test fun canvasFallbackGlowFallsOffFromTheEdge() {
+        val atEdge = agentRevealGlowAlpha(depthPt = 0f, innerGlow = 0.7f)
+        assertEquals(0.7f * 0.76f, atEdge, 0.001f)
+        val deeper = agentRevealGlowAlpha(depthPt = 7f, innerGlow = 0.7f)
+        assertTrue(deeper < atEdge)
+        assertEquals(0.7f * kotlin.math.exp(-1.0).toFloat(), deeper, 0.001f)
+        assertEquals(0f, agentRevealGlowAlpha(depthPt = 0f, innerGlow = 0f), 0.0)
+    }
+
+    @Test fun canvasFallbackRadiiMatchTheShaderUniforms() {
+        val full = ai.opencode.feature.media.TranscriptMetrics.bubbleCornerRadius.value
+        val tight = UserMessageRun.tightRadius.value
+        assertEquals(listOf(full, full, full, full).toString(), agentRevealRadii(UserSurfaceCorners.round).toList().toString())
+        val joined = agentRevealRadii(UserSurfaceCorners(top = true, bottom = true))
+        assertEquals(full, joined[0], 0.0)
+        assertEquals(full, joined[1], 0.0)
+        assertEquals(tight, joined[2], 0.0)
+        assertEquals(tight, joined[3], 0.0)
+    }
 }

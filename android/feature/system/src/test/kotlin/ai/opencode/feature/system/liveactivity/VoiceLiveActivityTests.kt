@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -396,13 +397,15 @@ class VoiceLiveActivityFrameworkTests {
     @Test fun intentsSendTheirCommand() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         // The manifest's receiver, registered here (library unit tests don't merge manifests).
-        context.registerReceiver(
+        ContextCompat.registerReceiver(
+            context,
             LiveActivityActionReceiver(),
             IntentFilter().apply {
                 addAction(LiveActivityActionReceiver.ACTION_TOGGLE_MUTE)
                 addAction(LiveActivityActionReceiver.ACTION_END_CALL)
             },
-            Context.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+            null,
         )
         val commands = async(start = CoroutineStart.UNDISPATCHED) { LiveActivityCommands.voiceCall.stream().take(2).toList() }
         repeat(5) { yield() }

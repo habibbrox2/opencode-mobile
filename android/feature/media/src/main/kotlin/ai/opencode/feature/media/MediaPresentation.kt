@@ -9,16 +9,14 @@ import ai.opencode.core.strings.localized
 import ai.opencode.core.ui.AppearanceColorScheme
 import ai.opencode.core.ui.OpenCodeAppTheme
 import ai.opencode.core.ui.OpenCodeTheme
+import ai.opencode.core.ui.PlatformBackPriorities
+import ai.opencode.core.ui.registerPlatformBack
+import ai.opencode.core.ui.registerPlatformBackWithProgress
 import ai.opencode.core.ui.rememberAppAppearance
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
-import android.os.Build
-import android.window.BackEvent
-import android.window.OnBackAnimationCallback
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -1561,9 +1559,8 @@ internal fun MediaBackHandler(enabled: Boolean, onBack: () -> Unit) {
     val currentOnBack by rememberUpdatedState(onBack)
     DisposableEffect(activity, enabled) {
         if (!enabled) return@DisposableEffect onDispose { }
-        val callback = OnBackInvokedCallback { currentOnBack() }
-        activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
-        onDispose { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+        val unregister = activity.registerPlatformBack(PlatformBackPriorities.OVERLAY) { currentOnBack() }
+        onDispose { unregister() }
     }
 }
 
@@ -1587,28 +1584,15 @@ internal fun MediaPredictiveBackHandler(
     val currentOnInvoked by rememberUpdatedState(onInvoked)
     DisposableEffect(activity, enabled) {
         if (!enabled) return@DisposableEffect onDispose { }
-        // Android 13 reports no gesture progress to apps, so back there only dismisses.
-        val callback = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            OnBackInvokedCallback { currentOnInvoked() }
-        } else object : OnBackAnimationCallback {
-            override fun onBackStarted(backEvent: BackEvent) {
-                currentOnStarted()
-            }
-
-            override fun onBackProgressed(backEvent: BackEvent) {
-                currentOnProgressed(backEvent.progress, backEvent.swipeEdge == BackEvent.EDGE_RIGHT)
-            }
-
-            override fun onBackCancelled() {
-                currentOnCancelled()
-            }
-
-            override fun onBackInvoked() {
-                currentOnInvoked()
-            }
-        }
-        activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
-        onDispose { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+        // Android 13 reports no gesture progress to apps, so back there only dismisses, as below it.
+        val unregister = activity.registerPlatformBackWithProgress(
+            PlatformBackPriorities.OVERLAY,
+            onStarted = { currentOnStarted() },
+            onProgressed = { progress, fromRightEdge -> currentOnProgressed(progress, fromRightEdge) },
+            onCancelled = { currentOnCancelled() },
+            onInvoked = { currentOnInvoked() },
+        )
+        onDispose { unregister() }
     }
 }
 

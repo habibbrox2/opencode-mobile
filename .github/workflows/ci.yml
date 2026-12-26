@@ -84,12 +84,17 @@ jobs:
         run: scripts/check.sh
 
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk "opencode-android-${OC_VERSION_SUFFIX}.apk"
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk "opencode-android-${OC_VERSION_SUFFIX}.apk"
+          sha256sum "opencode-android-${OC_VERSION_SUFFIX}.apk" > "opencode-android-${OC_VERSION_SUFFIX}.apk.sha256"
+          cat "opencode-android-${OC_VERSION_SUFFIX}.apk.sha256"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: opencode-android-${{ env.OC_VERSION_SUFFIX }}
-          path: opencode-android-${{ env.OC_VERSION_SUFFIX }}.apk
+          path: |
+            opencode-android-${{ env.OC_VERSION_SUFFIX }}.apk
+            opencode-android-${{ env.OC_VERSION_SUFFIX }}.apk.sha256
           retention-days: 30
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -100,6 +105,71 @@ jobs:
             android/**/build/reports/
             android/**/build/test-results/
           retention-days: 7
+
+
+  android-api31:
+    needs: [changes, android]
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Short SHA
+        run: echo "SHORT=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: opencode-android-${{ env.SHORT }}
+
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: platform-tools build-tools;37.0.0
+
+      - name: Verify the APK checksum and minimum SDK
+        run: |
+          sha256sum -c "opencode-android-${SHORT}.apk.sha256"
+          badging="$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "opencode-android-${SHORT}.apk")"
+          echo "$badging" | head -5
+          grep -q "sdkVersion:'31'" <<< "$badging"
+
+      # Android 12 (API 31) cannot load RuntimeShader (API 33): installs and launches the debug
+      # APK with its Canvas fallbacks, and keeps the logcat when startup fails.
+      - name: Install and launch on an Android 12 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            set -e
+            adb wait-for-device
+            adb shell getprop sys.boot_completed
+            adb install -r "opencode-android-${SHORT}.apk"
+            adb shell am start -W -n ai.opencode.mobilecode.debug/ai.opencode.app.MainActivity
+            sleep 8
+            pid="$(adb shell pidof ai.opencode.mobilecode.debug || true)"
+            if [ -z "$pid" ]; then
+              adb logcat -d > api31-logcat.txt || true
+              adb shell dumpsys activity activities > api31-activities.txt || true
+              echo "::error::The app did not stay running on API 31 (logcat uploaded)."
+              exit 1
+            fi
+            echo "Launched on API 31 (pid $pid)."
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: api31-failure-${{ env.SHORT }}
+          path: |
+            api31-logcat.txt
+            api31-activities.txt
+          retention-days: 7
+          if-no-files-found: ignore
 
 
   relay:

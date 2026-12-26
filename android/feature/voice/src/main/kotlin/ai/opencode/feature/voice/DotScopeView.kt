@@ -11,8 +11,13 @@ import android.graphics.Bitmap
 import androidx.core.graphics.createBitmap
 import android.graphics.BitmapShader
 import android.graphics.ColorSpace
-import android.graphics.RuntimeShader
+import ai.opencode.core.ui.RuntimeShaderSupport
 import android.graphics.Shader
+import androidx.annotation.RequiresApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import android.util.Half
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
@@ -41,6 +46,7 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 /**
@@ -72,7 +78,8 @@ sealed interface DotScopeMode {
  * follow the dictation level. Under Reduce Motion it is the quiet state, still; in the
  * background it stops drawing.
  *
- * Android: an AGSL [RuntimeShader] ([DotScopeShaders]) drawn by a Compose [Canvas]; a
+ * Android: an AGSL shader ([DotScopeShaders]) on API 33+, the same simulation as Canvas
+ * circles below it, drawn by a Compose [Canvas]; a
  * `withFrameNanos` loop advances the plain-object [DotScopeRenderer] (never reducer actions) only
  * while the scope is visible: not [LocalDotScopeCovered], and the lifecycle resumed. A paused scope
  * keeps its last frame and resumes with a reset clock, so it never fast-forwards. Under Reduce
@@ -128,8 +135,12 @@ fun DotScopeView(
             .clearAndSetSemantics {},
     ) {
         @Suppress("UNUSED_EXPRESSION") frame
-        val brush = scope.brush ?: return@Canvas
-        drawRect(brush)
+        val brush = scope.brush
+        if (brush != null) {
+            drawRect(brush)
+        } else {
+            with(scope) { drawCanvasFallback() }
+        }
     }
 }
 
@@ -187,7 +198,6 @@ class DotScopeRenderer private constructor() {
     var isQuiet = false
         private set
 
-    private val shader = RuntimeShader(DotScopeShaders.dotScopeFragment)
     private var grid: DotScopeGrid? = null
     private var field = FloatArray(0)
     private var bitmap: Bitmap? = null
@@ -209,9 +219,14 @@ class DotScopeRenderer private constructor() {
         if (next != grid) {
             grid = next
             field = FloatArray(max(1, next.count) * 4)
-            val texture = createBitmap(next.columns, next.rows, Bitmap.Config.RGBA_F16, hasAlpha = true, colorSpace = ColorSpace.get(ColorSpace.Named.EXTENDED_SRGB))
-            bitmap = texture
-            pixels = ByteBuffer.allocateDirect(next.columns * next.rows * 8).order(ByteOrder.nativeOrder())
+            if (RuntimeShaderSupport.isAvailable()) {
+                val texture = createBitmap(next.columns, next.rows, Bitmap.Config.RGBA_F16, hasAlpha = true, colorSpace = ColorSpace.get(ColorSpace.Named.EXTENDED_SRGB))
+                bitmap = texture
+                pixels = ByteBuffer.allocateDirect(next.columns * next.rows * 8).order(ByteOrder.nativeOrder())
+            } else {
+                bitmap = null
+                pixels = null
+            }
         }
         return grid
     }
@@ -251,15 +266,20 @@ class DotScopeRenderer private constructor() {
             // withContext. A handoff/reset also rejects an old surface's completed frame.
             if (generation != clockGeneration) return@withLock false
             PerfTrace.section("dot_scope_publish") {
-                pixels?.let { bitmap?.copyPixelsFromBuffer(it) }
-                if (bitmap !== publishedBitmap) {
-                    val input = BitmapShader(checkNotNull(bitmap), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-                        .apply { filterMode = BitmapShader.FILTER_MODE_NEAREST }
-                    shader.setInputBuffer("field", input)
-                    publishedBitmap = bitmap
+                if (RuntimeShaderSupport.isAvailable()) {
+                    pixels?.let { bitmap?.copyPixelsFromBuffer(it) }
+                    if (bitmap !== publishedBitmap) {
+                        val input = BitmapShader(checkNotNull(bitmap), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                            .apply { filterMode = BitmapShader.FILTER_MODE_NEAREST }
+                        DotScopeShader33.bind(input)
+                        publishedBitmap = bitmap
+                    }
+                    DotScopeShader33.uniforms(grid, mode, isDark, state.live, state.glow.x, state.glow.y, state.breath, state.insets?.x, state.insets?.y)
+                    if (brush == null) brush = DotScopeShader33.brush
                 }
-                setUniforms(grid, mode, isDark, state)
-                if (brush == null) brush = ShaderBrush(shader)
+                if (!RuntimeShaderSupport.isAvailable()) {
+                    fallbackFrame = FallbackFrame(grid, mode, isDark, state, field.copyOf())
+                }
             }
             true
         }
@@ -328,35 +348,129 @@ class DotScopeRenderer private constructor() {
         buffer.rewind()
     }
 
-    private fun setUniforms(grid: DotScopeGrid, mode: DotScopeMode, isDark: Boolean, state: FrameState) {
-        val palette = DotScopePalette.pearlPalette(isDark)
-        val isDictation: Boolean
-        val window: FloatArray
-        val bar = floatArrayOf(0f, grid.width, 0f, 0f)
-        val shape = floatArrayOf(grid.height / 2, 0f, 0f, 0f)
-        when (mode) {
-            is DotScopeMode.Preview -> {
-                isDictation = false
-                window = floatArrayOf(DotScopeSimulation.windowInset, DotScopeSimulation.windowFade, 0f, 0f)
-            }
-            is DotScopeMode.Dictation -> {
-                isDictation = true
-                val eased = state.insets ?: ScopeVector2(mode.leadingInset, mode.trailingInset)
-                window = floatArrayOf(eased.x, 24f, eased.y, 0f)
+    /** The newest published frame, for the Canvas fallback (its own copy of the field). */
+    private data class FallbackFrame(
+        val grid: DotScopeGrid,
+        val mode: DotScopeMode,
+        val isDark: Boolean,
+        val state: FrameState,
+        val field: FloatArray,
+    )
+
+    private var fallbackFrame: FallbackFrame? = null
+
+    /** The simulation's field as Canvas circles, for API 31-32: the shader's per-dot maths. */
+    fun DrawScope.drawCanvasFallback() {
+        val frame = fallbackFrame ?: return
+        val grid = frame.grid
+        val state = frame.state
+        val palette = DotScopePalette.pearlPalette(frame.isDark)
+        val isDictation = frame.mode is DotScopeMode.Dictation
+        val agent = if (isDictation) palette.you else palette.agent
+        val agentCore = if (isDictation) palette.youCore else palette.agentCore
+
+        drawGlow(grid, state, frame.isDark, palette.you, palette.youCore, agent, agentCore)
+
+        for (row in 0 until grid.rows) {
+            for (column in 0 until grid.columns) {
+                val n = row * grid.columns + column
+                val iu = frame.field.getOrElse(n * 4) { 0f }
+                val ia = frame.field.getOrElse(n * 4 + 1) { 0f }
+                val fresh = frame.field.getOrElse(n * 4 + 2) { 0f }
+                val centerXPx = grid.originX + (column + 0.5f) * grid.pitch
+                val centerYPx = grid.originY + (row + 0.5f) * grid.pitch
+                val ptX = centerXPx / grid.scale
+                val ptY = centerYPx / grid.scale
+                val window = windowFade(ptX, frame.mode, state.insets, grid)
+                val yn = kotlin.math.abs(ptY - grid.height * 0.5f) / (grid.height * 0.5f)
+                val power = dotPower(iu, ia)
+                val total = iu + ia
+                val ratio = iu / max(total, 1e-4f)
+                val blur = 1f - window
+                val alpha = dotAlpha(power, fresh, frame.isDark, state.live, yn) * window
+                val radius = dotRadius(power, fresh, grid.pitch, blur)
+                val haloAlpha = 0.22f * power * power * 0.5f * window
+                if (alpha < 0.004f && haloAlpha < 0.004f) continue
+                val core = (power * power * 1.1f).coerceIn(0f, 0.9f) * (0.3f + 0.7f * fresh)
+                val side = 1f - smoothstep(0.42f, 0.58f, ptX / grid.width)
+                val own = side + (ratio - side) * smoothstep(0.02f, 0.12f, total)
+                fun component(youBase: Float, youCoreChannel: Float, agentBase: Float, agentCoreChannel: Float): Float {
+                    val cy = youBase + (youCoreChannel - youBase) * core
+                    val ca = agentBase + (agentCoreChannel - agentBase) * core
+                    val mixed = ca + (cy - ca) * own
+                    return (mixed + (cy - ca) * (own - 0.5f) * 0.4f).coerceIn(0f, 1f)
+                }
+                val r = component(palette.you[0], palette.youCore[0], agent[0], agentCore[0])
+                val g = component(palette.you[1], palette.youCore[1], agent[1], agentCore[1])
+                val b = component(palette.you[2], palette.youCore[2], agent[2], agentCore[2])
+                val centre = Offset(centerXPx, centerYPx)
+                if (haloAlpha > 0.01f) {
+                    drawCircle(Color(r, g, b, haloAlpha), radius + 0.36f * grid.pitch, centre)
+                }
+                drawCircle(Color(r, g, b, alpha), radius, centre)
             }
         }
-        val glow = state.glow
-        shader.setFloatUniform("grid", grid.pitch, grid.columns.toFloat(), grid.rows.toFloat(), grid.scale)
-        shader.setFloatUniform("origin", grid.originX, grid.originY, grid.width, grid.height)
-        shader.setFloatUniform("state", state.live, if (isDark) 1f else 0f, 1f, 1f)
-        shader.setFloatUniform("window", window)
-        shader.setFloatUniform("glow", glow.x, glow.y, state.breath, state.live)
-        shader.setFloatUniform("you", palette.you)
-        shader.setFloatUniform("youCore", palette.youCore)
-        shader.setFloatUniform("agent", if (isDictation) palette.you else palette.agent)
-        shader.setFloatUniform("agentCore", if (isDictation) palette.youCore else palette.agentCore)
-        shader.setFloatUniform("bar", bar)
-        shader.setFloatUniform("shape", shape)
+    }
+
+    private fun DrawScope.drawGlow(
+        grid: DotScopeGrid,
+        state: FrameState,
+        dark: Boolean,
+        you: FloatArray,
+        youCore: FloatArray,
+        agent: FloatArray,
+        agentCore: FloatArray,
+    ) {
+        val rest = 0.05f * (0.6f + 0.4f * state.breath) * state.live
+        val peak = (if (dark) 0.3f else 0.19f) * 0.55f
+        glowLobe(state.glow.x, rest, peak, dark, grid, true, you, youCore)
+        glowLobe(state.glow.y, rest, peak, dark, grid, false, agent, agentCore)
+    }
+
+
+    private fun DrawScope.glowLobe(glowValue: Float, rest: Float, peak: Float, dark: Boolean, grid: DotScopeGrid, fromLeft: Boolean, base: FloatArray, core: FloatArray) {
+        val g = glowValue + rest
+        if (g <= 0.004f) return
+        val reachDp = 34f + 36f * g
+        val centerX = if (fromLeft) 28f * grid.scale else (grid.width - 28f) * grid.scale
+        val centerY = grid.height * 0.5f * grid.scale
+        val mid = FloatArray(3) { base[it] + (core[it] - base[it]) * 0.5f }
+        val luminance = mid[0] * 0.299f + mid[1] * 0.587f + mid[2] * 0.114f
+        val saturation = if (dark) 1.5f else 1.95f
+        val color = FloatArray(3) {
+            val saturated = (luminance + (mid[it] - luminance) * saturation).coerceIn(0f, 1f)
+            if (dark) saturated else saturated + (1f - saturated) * 0.15f
+        }
+        val alpha = min(1f, g) * peak
+        val radius = reachDp * grid.scale
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color(color[0], color[1], color[2], alpha), Color.Transparent),
+                center = Offset(centerX, centerY),
+                radius = radius,
+            ),
+            radius = radius,
+            center = Offset(centerX, centerY),
+        )
+    }
+
+    private fun windowFade(ptX: Float, mode: DotScopeMode, insets: ScopeVector2?, grid: DotScopeGrid): Float {
+        val (leftInset, fade, rightInset) = when (mode) {
+            is DotScopeMode.Dictation -> {
+                val eased = insets ?: ScopeVector2(mode.leadingInset, mode.trailingInset)
+                Triple(eased.x, 24f, eased.y)
+            }
+            is DotScopeMode.Preview -> Triple(DotScopeSimulation.windowInset, DotScopeSimulation.windowFade, DotScopeSimulation.windowInset)
+        }
+        val left = ((ptX - leftInset) / fade.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val right = (((grid.width - ptX) - rightInset) / fade.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val t = min(left, right)
+        return t * t * (3f - 2f * t)
+    }
+
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     companion object {
@@ -368,7 +482,33 @@ class DotScopeRenderer private constructor() {
         fun prepare() {
             if (prepared) return
             prepared = true
-            Thread { runCatching { RuntimeShader(DotScopeShaders.dotScopeFragment) } }.start()
+            if (!RuntimeShaderSupport.isAvailable()) return
+            Thread { runCatching { DotScopeShader33.shader } }.start()
+        }
+
+        /** A dot's light from both voices' field values, as the shader combines them. */
+        fun dotPower(you: Float, agent: Float): Float =
+            (1f - (1f - min(you, 1f)) * (1f - min(agent, 1f))).coerceIn(0f, 1f)
+
+        /** A dot's alpha before the window fade: unlit grid rising to its lit top. */
+        fun dotAlpha(power: Float, fresh: Float, dark: Boolean, live: Float, yn: Float): Float {
+            fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+                val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+                return u * u * (3f - 2f * u)
+            }
+            val a0 = (if (dark) 0.06f else 0.075f) * (1f - 0.7f * smoothstep(0.35f, 0.95f, yn)) * (0.5f + 0.5f * live)
+            val top = if (dark) 0.96f else 1f
+            return a0 + (top - a0) * power.coerceAtLeast(1e-5f).pow((if (dark) 0.9f else 0.75f) * (1.4f - 0.4f * fresh))
+        }
+
+        /** A dot's radius: it swells with light and softens as it fades into the window. */
+        fun dotRadius(power: Float, fresh: Float, pitch: Float, blur: Float): Float {
+            fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+                val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+                return u * u * (3f - 2f * u)
+            }
+            return (0.25f + 0.17f * power.coerceAtLeast(1e-5f).pow(0.6f)) *
+                (1f + ((0.82f + 0.18f * fresh) - 1f) * smoothstep(0.03f, 0.2f, power)) * pitch * (1f + 0.35f * blur)
         }
 
         @Volatile
@@ -404,5 +544,47 @@ class DotScopeRenderer private constructor() {
             }
             return turn(0.2, 2.3, 0.7) to turn(2.9, 3.0, 2.1)
         }
+    }
+}
+
+/** The API 33 dot scope shader and its brush, loaded only where [RuntimeShaderSupport] allows. */
+@RequiresApi(33)
+private object DotScopeShader33 {
+    val shader = android.graphics.RuntimeShader(DotScopeShaders.dotScopeFragment)
+    val brush = ShaderBrush(shader)
+
+    fun bind(input: android.graphics.Shader) {
+        shader.setInputBuffer("field", input)
+    }
+
+    fun uniforms(grid: DotScopeGrid, mode: DotScopeMode, isDark: Boolean, live: Float, glowX: Float, glowY: Float, breath: Float, insetsX: Float?, insetsY: Float?) {
+        val palette = DotScopePalette.pearlPalette(isDark)
+        val isDictation: Boolean
+        val window: FloatArray
+        val bar = floatArrayOf(0f, grid.width, 0f, 0f)
+        val shape = floatArrayOf(grid.height / 2, 0f, 0f, 0f)
+        when (mode) {
+            is DotScopeMode.Preview -> {
+                isDictation = false
+                window = floatArrayOf(DotScopeSimulation.windowInset, DotScopeSimulation.windowFade, 0f, 0f)
+            }
+            is DotScopeMode.Dictation -> {
+                isDictation = true
+                val easedX = insetsX ?: mode.leadingInset
+                val easedY = insetsY ?: mode.trailingInset
+                window = floatArrayOf(easedX, 24f, easedY, 0f)
+            }
+        }
+        shader.setFloatUniform("grid", grid.pitch, grid.columns.toFloat(), grid.rows.toFloat(), grid.scale)
+        shader.setFloatUniform("origin", grid.originX, grid.originY, grid.width, grid.height)
+        shader.setFloatUniform("state", live, if (isDark) 1f else 0f, 1f, 1f)
+        shader.setFloatUniform("window", window)
+        shader.setFloatUniform("glow", glowX, glowY, breath, live)
+        shader.setFloatUniform("you", palette.you)
+        shader.setFloatUniform("youCore", palette.youCore)
+        shader.setFloatUniform("agent", if (isDictation) palette.you else palette.agent)
+        shader.setFloatUniform("agentCore", if (isDictation) palette.youCore else palette.agentCore)
+        shader.setFloatUniform("bar", bar)
+        shader.setFloatUniform("shape", shape)
     }
 }

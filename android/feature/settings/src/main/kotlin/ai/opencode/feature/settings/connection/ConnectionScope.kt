@@ -4,8 +4,11 @@ import ai.opencode.core.motion.rememberReduceMotion
 import ai.opencode.core.ui.OpenCodeTheme
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
-import android.graphics.RuntimeShader
+import ai.opencode.core.ui.RuntimeShaderSupport
 import android.graphics.Shader
+import androidx.annotation.RequiresApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +30,7 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -35,8 +39,8 @@ import kotlin.math.sqrt
  * sweep, with an erase gap ahead of the pen and older beats fading. Green while connected, orange
  * while slow or unstable, pearl or ink while reconnecting or switching, and red only while offline.
  *
- * One AGSL [RuntimeShader] rect ([ConnectionScopeShaders]) over the CPU-lit field, ticked at 30
- * fps. It stops drawing off screen and when the app isn't resumed; under reduce motion it's a still
+ * One AGSL rect ([ConnectionScopeShaders]) over the CPU-lit field on API 33+, the same field
+ * as Canvas circles below it, ticked at 30 fps. It stops drawing off screen and when the app isn't resumed; under reduce motion it's a still
  * trace redrawn only when the status changes.
  */
 @Composable
@@ -166,8 +170,6 @@ internal class ConnectionScopeRenderer {
     var highContrast = false
 
     private val raster = ConnectionTraceRaster()
-    private val shader = RuntimeShader(ConnectionScopeShaders.CONNECTION_SCOPE_FRAGMENT)
-    private val brush = ShaderBrush(shader)
     private var grid: DotScopeGrid? = null
     /** Two fields, alternated per frame, so the render thread never reads one being written. */
     private var fields: List<Pair<Bitmap, BitmapShader>> = emptyList()
@@ -225,19 +227,147 @@ internal class ConnectionScopeRenderer {
         }
 
         raster.render(monitor.health, grid, now, elapsed, isStill, highContrast, pixels)
-        bitmap.setPixels(pixels, 0, grid.columns, 0, 0, grid.columns, grid.rows)
-        shader.setInputShader("field", fieldShader)
 
         val (main, mainCore) = trace!!
+        if (RuntimeShaderSupport.isAvailable()) {
+            bitmap.setPixels(pixels, 0, grid.columns, 0, 0, grid.columns, grid.rows)
+            ConnectionScopeShader33.bind(fieldShader)
+            ConnectionScopeShader33.uniforms(grid, isDark, highContrast, main, mainCore, palette)
+            scope.drawRect(ConnectionScopeShader33.brush)
+        } else {
+            with(scope) { drawCanvasConnectionFallback(grid, pixels, palette, main, mainCore, isDark, highContrast) }
+        }
+    }
+}
+
+/** What one LED of the Canvas fallback draws. */
+internal data class ConnectionScopeDotVisual(
+    val centerX: Float,
+    val centerY: Float,
+    val radius: Float,
+    val haloRadius: Float,
+    val haloAlpha: Float,
+    val alpha: Float,
+    val r: Float,
+    val g: Float,
+    val b: Float,
+)
+
+/** One LED of the Canvas fallback, from the shader's own per-dot maths over the CPU field. */
+internal fun connectionScopeDotVisual(
+    grid: DotScopeGrid,
+    column: Int,
+    row: Int,
+    pixel: Int,
+    dark: Boolean,
+    highContrast: Boolean,
+    main: ScopeColor,
+    mainCore: ScopeColor,
+    alert: ScopeColor,
+    alertCore: ScopeColor,
+): ConnectionScopeDotVisual? {
+    if (column !in 0 until grid.columns || row !in 0 until grid.rows) return null
+    val scale = ConnectionScopeRenderer.FIELD_SCALE
+    val alertLight = ((pixel shr 16) and 0xFF) / 255f * scale
+    val mainLight = ((pixel shr 8) and 0xFF) / 255f * scale
+    val fresh = (pixel and 0xFF) / 255f
+    val centerXPx = grid.originX + (column + 0.5f) * grid.pitch
+    val centerYPx = grid.originY + (row + 0.5f) * grid.pitch
+    val ptX = centerXPx / grid.scale
+    val ptY = centerYPx / grid.scale
+
+    fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return u * u * (3f - 2f * u)
+    }
+
+    val total = alertLight + mainLight
+    val power = (1f - (1f - min(alertLight, 1f)) * (1f - min(mainLight, 1f))).coerceIn(0f, 1f)
+    val fade = ((min(ptX - ConnectionScopeRenderer.windowInset, (grid.width - ptX) - ConnectionScopeRenderer.windowInset) /
+        ConnectionScopeRenderer.windowFade).coerceIn(0f, 1f))
+    val window = fade * fade * (3f - 2f * fade)
+    val corner = min(ConnectionScopeRenderer.cornerRadius, min(grid.width, grid.height) * 0.5f)
+    val qx = kotlin.math.abs(ptX - grid.width * 0.5f) - (grid.width * 0.5f - corner)
+    val qy = kotlin.math.abs(ptY - grid.height * 0.5f) - (grid.height * 0.5f - corner)
+    val cap = corner - kotlin.math.sqrt(max(qx, 0f) * max(qx, 0f) + max(qy, 0f) * max(qy, 0f)) - min(max(qx, qy), 0f)
+    val mask = smoothstep(2f, 6.5f, cap)
+    val yn = kotlin.math.abs(ptY - grid.height * 0.5f) / (grid.height * 0.5f)
+    val unlit = (if (dark) 0.06f else 0.075f) * (1f - 0.7f * smoothstep(0.35f, 0.95f, yn)) * (if (highContrast) 1.3f else 1f)
+    val top = if (dark) 0.96f else 1f
+    val alpha = (unlit + (top - unlit) * power.pow((if (dark) 0.9f else 0.75f) * (1.4f - 0.4f * fresh))) * mask * window
+    val radius = (0.25f + 0.17f * power.pow(0.6f)) *
+        (1f + ((0.82f + 0.18f * fresh) - 1f) * smoothstep(0.03f, 0.2f, power)) * grid.pitch
+    val haloAlpha = 0.22f * power * power * 0.5f * mask * window
+    val core = (power * power * 1.1f).coerceIn(0f, 0.9f) * (0.3f + 0.7f * fresh)
+    val own = if (total > 0.02f) alertLight / total else 0f
+    fun component(mainChannel: Float, mainCoreChannel: Float, alertChannel: Float, alertCoreChannel: Float): Float {
+        val mainColor = mainChannel + (mainCoreChannel - mainChannel) * core
+        val alertColor = alertChannel + (alertCoreChannel - alertChannel) * core
+        return mainColor + (alertColor - mainColor) * own
+    }
+    return ConnectionScopeDotVisual(
+        centerX = centerXPx,
+        centerY = centerYPx,
+        radius = radius,
+        haloRadius = radius + 0.36f * grid.pitch,
+        haloAlpha = haloAlpha,
+        alpha = alpha,
+        r = component(main.r, mainCore.r, alert.r, alertCore.r),
+        g = component(main.g, mainCore.g, alert.g, alertCore.g),
+        b = component(main.b, mainCore.b, alert.b, alertCore.b),
+    )
+}
+
+private fun DrawScope.drawCanvasConnectionFallback(
+    grid: DotScopeGrid,
+    pixels: IntArray,
+    palette: ScopePalette,
+    main: ScopeColor,
+    mainCore: ScopeColor,
+    dark: Boolean,
+    highContrast: Boolean,
+) {
+    for (row in 0 until grid.rows) {
+        for (column in 0 until grid.columns) {
+            val pixel = pixels.getOrElse(row * grid.columns + column) { 0 }
+            val dot = connectionScopeDotVisual(grid, column, row, pixel, dark, highContrast, main, mainCore, palette.alert, palette.alertCore)
+                ?: continue
+            if (dot.alpha < 0.004f && dot.haloAlpha < 0.004f) continue
+            val centre = Offset(dot.centerX, dot.centerY)
+            if (dot.haloAlpha > 0.01f) {
+                drawCircle(Color(dot.r, dot.g, dot.b, dot.haloAlpha), dot.haloRadius, centre)
+            }
+            drawCircle(Color(dot.r, dot.g, dot.b, dot.alpha), dot.radius, centre)
+        }
+    }
+}
+
+/** The API 33 trace shader and its brush, loaded only where [RuntimeShaderSupport] allows. */
+@RequiresApi(33)
+private object ConnectionScopeShader33 {
+    private val shader = android.graphics.RuntimeShader(ConnectionScopeShaders.CONNECTION_SCOPE_FRAGMENT)
+    val brush = ShaderBrush(shader)
+
+    fun bind(fieldShader: Shader) {
+        shader.setInputShader("field", fieldShader)
+    }
+
+    fun uniforms(
+        grid: DotScopeGrid,
+        dark: Boolean,
+        highContrast: Boolean,
+        main: ScopeColor,
+        mainCore: ScopeColor,
+        palette: ScopePalette,
+    ) {
         shader.setFloatUniform("grid", grid.pitch, grid.columns.toFloat(), grid.rows.toFloat(), grid.scale)
         shader.setFloatUniform("origin", grid.originX, grid.originY, grid.width, grid.height)
-        shader.setFloatUniform("state", if (isDark) 1f else 0f, if (highContrast) 1.3f else 1f, FIELD_SCALE, 0f)
-        shader.setFloatUniform("window", windowInset, windowFade, windowInset, cornerRadius)
+        shader.setFloatUniform("state", if (dark) 1f else 0f, if (highContrast) 1.3f else 1f, ConnectionScopeRenderer.FIELD_SCALE, 0f)
+        shader.setFloatUniform("window", ConnectionScopeRenderer.windowInset, ConnectionScopeRenderer.windowFade, ConnectionScopeRenderer.windowInset, ConnectionScopeRenderer.cornerRadius)
         shader.setFloatUniform("mainTint", main.r, main.g, main.b, main.a)
         shader.setFloatUniform("mainCore", mainCore.r, mainCore.g, mainCore.b, mainCore.a)
         shader.setFloatUniform("alertTint", palette.alert.r, palette.alert.g, palette.alert.b, palette.alert.a)
         shader.setFloatUniform("alertCore", palette.alertCore.r, palette.alertCore.g, palette.alertCore.b, palette.alertCore.a)
-        scope.drawRect(brush)
     }
 }
 

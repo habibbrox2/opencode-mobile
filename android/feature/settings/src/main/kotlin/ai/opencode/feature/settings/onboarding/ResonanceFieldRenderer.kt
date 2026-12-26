@@ -2,9 +2,14 @@ package ai.opencode.feature.settings.onboarding
 
 import ai.opencode.core.tuning.AnimationTimeScale
 import ai.opencode.core.tuning.TunableSpring
+import ai.opencode.core.ui.RuntimeShaderSupport
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.RuntimeShader
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import androidx.annotation.RequiresApi
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -368,8 +373,6 @@ internal class ResonanceFieldRenderer {
      */
     fun draw(
         canvas: Canvas,
-        ground: RuntimeShader,
-        mark: RuntimeShader,
         scene: ResonanceFieldScene,
         now: Double,
         width: Float,
@@ -405,7 +408,13 @@ internal class ResonanceFieldRenderer {
             }
         }
         val frame = shown
-        if (frame.hasContent) drawFrame(canvas, frame, ground, mark, width, height)
+        if (frame.hasContent) {
+            if (RuntimeShaderSupport.isAvailable()) {
+                drawFrameShader(canvas, frame, width, height)
+            } else {
+                drawFrameCanvas(canvas, frame, width, height)
+            }
+        }
     }
 
     /** Stops the worker thread. */
@@ -414,7 +423,9 @@ internal class ResonanceFieldRenderer {
         worker = null
     }
 
-    private fun drawFrame(canvas: Canvas, frame: ResonanceFieldFrame, ground: RuntimeShader, mark: RuntimeShader, width: Float, height: Float) {
+    private fun drawFrameShader(canvas: Canvas, frame: ResonanceFieldFrame, width: Float, height: Float) {
+        val ground = ResonanceShaders33.ground
+        val mark = ResonanceShaders33.mark
         val c = frame.cells
         val k = frame.density
         val dark = frame.dark
@@ -476,10 +487,153 @@ internal class ResonanceFieldRenderer {
         }
     }
 
+    /** The ground, needles and mark as Canvas drawing, for API 31-32 (the shader's shapes). */
+    private fun drawFrameCanvas(canvas: Canvas, frame: ResonanceFieldFrame, width: Float, height: Float) {
+        val c = frame.cells
+        val k = frame.density
+        val dark = frame.dark
+        val wc = ResonanceFieldCells.sat(c.wc)
+        val we = ResonanceFieldCells.sat(c.we)
+        if (frame.over < 1f) {
+            val groundAlpha = 1f - frame.over
+            groundPaint.shader = null
+            groundPaint.color = argb(frame.paperR, frame.paperG, frame.paperB, groundAlpha)
+            canvas.drawRect(0f, 0f, width, height, groundPaint)
+            val pool = resonanceGroundPool(dark, wc, frame.visible)
+            val cx = c.markX * k
+            val cy = c.markY * k
+            val poolPaint = Paint().apply {
+                shader = RadialGradient(
+                    cx, cy, 165f * k,
+                    intArrayOf(argb(pool[0], pool[1], pool[2], pool[3] * groundAlpha), argb(pool[0], pool[1], pool[2], 0f)),
+                    null, Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(0f, 0f, width, height, poolPaint)
+            if (we > 0.002f) {
+                val emberPaint = Paint().apply {
+                    shader = RadialGradient(
+                        cx, cy, 165f * k,
+                        intArrayOf(argb(frame.emberR, frame.emberG, frame.emberB, we * 0.05f * frame.visible * groundAlpha), argb(frame.emberR, frame.emberG, frame.emberB, 0f)),
+                        null, Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, width, height, emberPaint)
+            }
+        }
+
+        if (frame.vertexCount > 0) {
+            canvas.drawVertices(
+                Canvas.VertexMode.TRIANGLE_STRIP,
+                frame.vertexCount * 2,
+                frame.verts,
+                0,
+                null,
+                0,
+                frame.colors,
+                0,
+                null,
+                0,
+                0,
+                needlePaint,
+            )
+        }
+
+        val markAlpha = frame.visible * (1f - frame.over)
+        if (markAlpha > 0.002f) {
+            val cx = c.markX * k
+            val cy = c.markY * k
+            val mu = MU.toFloat() * k
+            // The lit bloom behind the mark, then the ember's low glow.
+            val bloomAlpha = wc * (0.085f + 0.2f * kotlin.math.exp(-c.sinceConnected * 1.4f)) * markAlpha
+            if (bloomAlpha > 0.002f) {
+                val bloomR = mix(1f, 0.92f, dark); val bloomG = mix(1f, 0.93f, dark); val bloomB = mix(1f, 1f, dark)
+                markPaint.shader = RadialGradient(cx, cy, 4.5f * mu, intArrayOf(argb(bloomR, bloomG, bloomB, bloomAlpha), argb(bloomR, bloomG, bloomB, 0f)), null, Shader.TileMode.CLAMP)
+                canvas.drawRect(cx - 4.5f * mu, cy - 4.5f * mu, cx + 4.5f * mu, cy + 4.5f * mu, markPaint)
+            }
+            if (we > 0.002f) {
+                markPaint.shader = RadialGradient(cx, cy, 3.9f * mu, intArrayOf(argb(frame.emberR, frame.emberG, frame.emberB, we * 0.12f * markAlpha), argb(frame.emberR, frame.emberG, frame.emberB, 0f)), null, Shader.TileMode.CLAMP)
+                canvas.drawRect(cx - 3.9f * mu, cy - 3.9f * mu, cx + 3.9f * mu, cy + 3.9f * mu, markPaint)
+            }
+            markPaint.shader = null
+            val block = resonanceMarkBlockColor(dark, wc, ResonanceFieldCells.sat(c.wp), we, c.markPhase, c.breathPhase, frame.emberR, frame.emberG, frame.emberB)
+            markPaint.color = argb(block[0], block[1], block[2], markAlpha)
+            canvas.drawRect(cx - mu, cy - 0.5f * mu, cx + mu, cy + 1.5f * mu, markPaint)
+
+            val frameTop = resonanceMarkFrameColor(dark, wc, top = true)
+            val frameBottom = resonanceMarkFrameColor(dark, wc, top = false)
+            markPaint.shader = LinearGradient(cy - 2.5f * mu, cy + 2.5f * mu, argb(frameTop[0], frameTop[1], frameTop[2], markAlpha), argb(frameBottom[0], frameBottom[1], frameBottom[2], markAlpha), Shader.TileMode.CLAMP)
+            val framePath = Path().apply {
+                fillType = Path.FillType.EVEN_ODD
+                addRect(cx - 2f * mu, cy - 2.5f * mu, cx + 2f * mu, cy + 2.5f * mu, Path.Direction.CW)
+                addRect(cx - mu, cy - 1.5f * mu, cx + mu, cy + 1.5f * mu, Path.Direction.CW)
+            }
+            canvas.drawPath(framePath, markPaint)
+            markPaint.shader = null
+        }
+    }
+
+    private fun argb(r: Float, g: Float, b: Float, a: Float): Int {
+        fun channel(v: Float) = (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        return (channel(a) shl 24) or (channel(r) shl 16) or (channel(g) shl 8) or channel(b)
+    }
+
+    private fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
     companion object {
         private const val TAU = 2 * PI
         const val MU = ResonanceGeometry.MARK_UNIT.toDouble()
         const val PITCH = MU / 3
         private const val MARK_GLOW = 150f
     }
+}
+
+/** The API 33 ground and mark shaders, loaded only where [RuntimeShaderSupport] allows. */
+@RequiresApi(33)
+internal object ResonanceShaders33 {
+    val ground = android.graphics.RuntimeShader(ResonanceGroundShaderSource)
+    val mark = android.graphics.RuntimeShader(ResonanceMarkShaderSource)
+}
+
+/** The light pooled under the mark (rgb, alpha), as the ground shader mixes it. */
+internal fun resonanceGroundPool(dark: Float, wc: Float, visible: Float): FloatArray {
+    val base = if (dark > 0.5f) floatArrayOf(0.040f, 0.040f, 0.046f) else floatArrayOf(0.03f, 0.03f, 0.028f)
+    val gain = (1f + 0.5f * wc) * visible
+    return floatArrayOf(base[0] * gain, base[1] * gain, base[2] * gain, gain.coerceIn(0f, 1f))
+}
+
+/** The settled block's colour (rgb) for the Canvas mark, as the mark shader mixes it. */
+internal fun resonanceMarkBlockColor(
+    dark: Float,
+    wc: Float,
+    wp: Float,
+    we: Float,
+    phase: Float,
+    breath: Float,
+    emberR: Float,
+    emberG: Float,
+    emberB: Float,
+): FloatArray {
+    fun mix3(a: FloatArray, b: FloatArray, t: Float) = FloatArray(3) { a[it] + (b[it] - a[it]) * t }
+    val restBase = if (dark > 0.5f) floatArrayOf(0.30f, 0.30f, 0.315f) else floatArrayOf(0.80f, 0.80f, 0.81f)
+    val breathGain = 1f + 0.05f * kotlin.math.sin(breath)
+    val rest = FloatArray(3) { restBase[it] * breathGain }
+    val silver = if (dark > 0.5f) floatArrayOf(0.72f, 0.72f, 0.75f) else floatArrayOf(0.42f, 0.42f, 0.44f)
+    val pbreath = 0.48f + 0.42f * (0.5f + 0.5f * kotlin.math.sin(phase * 1.1f))
+    var block = mix3(rest, silver, wp * pbreath)
+    val lit = if (dark > 0.5f) floatArrayOf(1f, 1f, 1f) else floatArrayOf(0.067f, 0.067f, 0.075f)
+    block = mix3(block, lit, wc)
+    val ember = floatArrayOf(emberR, emberG, emberB)
+    val emberGain = 0.94f + 0.06f * kotlin.math.sin(breath * 1.6f)
+    block = mix3(block, FloatArray(3) { ember[it] * emberGain }, we)
+    return block
+}
+
+/** The mark frame's colour (rgb) at its top or bottom edge, as the mark shader mixes it. */
+internal fun resonanceMarkFrameColor(dark: Float, wc: Float, top: Boolean): FloatArray {
+    val light = if (top) floatArrayOf(0.118f, 0.118f, 0.129f) else floatArrayOf(0.067f, 0.067f, 0.075f)
+    val darkColor = if (top) floatArrayOf(0.972f, 0.972f, 0.98f) else floatArrayOf(0.875f, 0.875f, 0.9f)
+    val base = FloatArray(3) { light[it] + (darkColor[it] - light[it]) * dark }
+    val lit = if (dark > 0.5f) floatArrayOf(0.70f, 0.70f, 0.73f) else floatArrayOf(0.26f, 0.26f, 0.28f)
+    return FloatArray(3) { base[it] + (lit[it] - base[it]) * wc * 0.6f }
 }

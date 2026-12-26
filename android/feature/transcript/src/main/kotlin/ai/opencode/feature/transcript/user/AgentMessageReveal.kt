@@ -4,7 +4,8 @@ import ai.opencode.core.motion.rememberReduceMotion
 import ai.opencode.core.ui.OpenCodeTheme
 import ai.opencode.feature.media.TranscriptMetrics
 import ai.opencode.feature.transcript.TranscriptTunables
-import android.graphics.RuntimeShader
+import ai.opencode.core.ui.RuntimeShaderSupport
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -17,10 +18,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.toArgb
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -165,18 +173,75 @@ fun AgentMessageRevealLight(light: Double, corners: UserSurfaceCorners = UserSur
     )
 }
 
-/** The reveal light's shader, drawn into a surface's own bounds (shared by [AgentMessageRevealLight] and the bubble fill). */
+/** The reveal light inside a surface's own bounds (shared by [AgentMessageRevealLight] and the bubble fill). */
 internal class AgentRevealGlow {
-    private val shader = RuntimeShader(AGENT_REVEAL_GLOW_AGSL)
-    private val brush = ShaderBrush(shader)
-
     fun DrawScope.draw(light: Double, corners: UserSurfaceCorners, dark: Boolean) {
         if (light <= 1e-4) return
         val (lift, glow) = AgentMessageReveal.colors(dark)
-        val full = TranscriptMetrics.bubbleCornerRadius.value
-        val tight = UserMessageRun.tightRadius.value
+        if (RuntimeShaderSupport.isAvailable()) {
+            with(AgentRevealShader33) { drawReveal(light, corners, dark, lift, glow) }
+        } else {
+            drawCanvasFallback(light, corners, lift, glow)
+        }
+    }
+
+    /** The fill lift and inward edge glow as Canvas drawing, for API 31-32. */
+    private fun DrawScope.drawCanvasFallback(light: Double, corners: UserSurfaceCorners, lift: Color, glow: Color) {
+        val fillLift = (AgentMessageReveal.fillLift * light).toFloat().coerceIn(0f, 1f)
+        if (fillLift > 1e-4f) {
+            drawRect(lift.copy(alpha = fillLift))
+        }
+        val innerGlow = (AgentMessageReveal.innerGlow * light).toFloat()
+        if (innerGlow <= 1e-4f) return
+        val radiiPt = agentRevealRadii(corners)
+        for (depthPt in agentRevealBandDepthsPt) {
+            val alpha = agentRevealGlowAlpha(depthPt, innerGlow)
+            if (alpha < 0.01f) continue
+            val inset = depthPt * density
+            if (inset * 2f >= min(size.width, size.height)) break
+            fun corner(radiusPt: Float) = CornerRadius(max(0f, radiusPt * density - inset))
+            val path = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        topLeft = Offset(inset, inset),
+                        bottomRight = Offset(size.width - inset, size.height - inset),
+                        topLeftRadius = corner(radiiPt[0]),
+                        bottomLeftRadius = corner(radiiPt[1]),
+                        topRightRadius = corner(radiiPt[2]),
+                        bottomRightRadius = corner(radiiPt[3]),
+                    ),
+                )
+            }
+            drawPath(path, glow.copy(alpha = alpha), style = Stroke(width = 2.dp.toPx()))
+        }
+    }
+}
+
+/** The edge glow's alpha at [depthPt] points inside the bubble, as the shader falls it off. */
+internal fun agentRevealGlowAlpha(depthPt: Float, innerGlow: Float): Float {
+    val shoulder = 1f - 0.24f * exp(-depthPt * depthPt / 5.5f)
+    return (innerGlow * shoulder * exp(-depthPt / 7f)).coerceIn(0f, 1f)
+}
+
+/** The bubble's corner radii (topLeading, bottomLeading, topTrailing, bottomTrailing) in dp. */
+internal fun agentRevealRadii(corners: UserSurfaceCorners): FloatArray {
+    val full = TranscriptMetrics.bubbleCornerRadius.value
+    val tight = UserMessageRun.tightRadius.value
+    return floatArrayOf(full, full, if (corners.top) tight else full, if (corners.bottom) tight else full)
+}
+
+private val agentRevealBandDepthsPt = floatArrayOf(0f, 2f, 4f, 6f, 8f, 11f, 14f, 18f, 23f)
+
+/** The API 33 reveal glow shader, loaded only where [RuntimeShaderSupport] allows. */
+@RequiresApi(33)
+private object AgentRevealShader33 {
+    private val shader = android.graphics.RuntimeShader(AGENT_REVEAL_GLOW_AGSL)
+    private val brush = ShaderBrush(shader)
+
+    fun DrawScope.drawReveal(light: Double, corners: UserSurfaceCorners, dark: Boolean, lift: Color, glow: Color) {
+        val radii = agentRevealRadii(corners)
         shader.setFloatUniform("size", size.width, size.height)
-        shader.setFloatUniform("radii", full, full, if (corners.top) tight else full, if (corners.bottom) tight else full)
+        shader.setFloatUniform("radii", radii[0], radii[1], radii[2], radii[3])
         shader.setFloatUniform("density", density)
         shader.setColorUniform("liftIn", lift.toArgb())
         shader.setColorUniform("glowIn", glow.toArgb())

@@ -6,8 +6,9 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.ColorSpace
-import android.graphics.RuntimeShader
+import ai.opencode.core.ui.RuntimeShaderSupport
 import android.graphics.Shader
+import androidx.annotation.RequiresApi
 import android.util.Half
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
@@ -96,8 +97,8 @@ data class LivingOrbBloom(
 /**
  * The call's voice orb: Wisp's glass lens and phosphor dots ([WispOrbSim], [WispOrbShaders]).
  *
- * Android: an AGSL [RuntimeShader] drawn by a Compose [Canvas]; a `withFrameNanos` loop steps the
- * plain-object [WispOrbRenderer] only while it shows. Under Reduce Motion it draws once whenever
+ * Android: an AGSL shader on API 33+, the same cells as Canvas shapes below it, drawn by a
+ * Compose [Canvas]; a `withFrameNanos` loop steps the plain-object [WispOrbRenderer] only while it shows. Under Reduce Motion it draws once whenever
  * its inputs change. Wisp's glass looks the same in light and dark.
  *
  * @param isHidden faded out behind the panel: no drawing.
@@ -147,8 +148,12 @@ fun LivingOrbView(config: LivingOrbConfig, modifier: Modifier = Modifier, isHidd
             .clearAndSetSemantics {},
     ) {
         @Suppress("UNUSED_EXPRESSION") frame
-        val brush = renderer.brush ?: return@Canvas
-        drawRect(brush)
+        val brush = renderer.brush
+        if (brush != null) {
+            drawRect(brush)
+        } else {
+            renderer.drawCanvasFallback(this)
+        }
     }
 }
 
@@ -156,10 +161,10 @@ fun LivingOrbView(config: LivingOrbConfig, modifier: Modifier = Modifier, isHidd
  * Steps [WispOrbSim] at display rate and draws a frame: [WispOrbCells] lights every LED, then
  * [WispOrbShaders] rasterises the lens. A plain object, one per mounted orb; main thread only.
  *
- * Android: the cell kernel runs on the CPU and its cells reach the shader as a half-float bitmap.
+ * Android: the cell kernel runs on the CPU and its cells reach the shader as a half-float bitmap
+ * on API 33+, or [drawWispOrbCanvas] below it.
  */
 class WispOrbRenderer private constructor() {
-    private val shader = RuntimeShader(WispOrbShaders.wispOrbFragment)
     private val sim = WispOrbSim()
     private var columns = 0
     /** Each cell's fast and slow phosphor for both voices, kept between frames. */
@@ -184,21 +189,34 @@ class WispOrbRenderer private constructor() {
     var brush: ShaderBrush? = null
         private set
 
+    private var fallbackUniforms: WispOrbUniforms? = null
+
+    /** The newest frame as Canvas shapes, for API 31-32. */
+    fun drawCanvasFallback(scope: androidx.compose.ui.graphics.drawscope.DrawScope) {
+        val uniforms = fallbackUniforms ?: return
+        with(scope) { drawWispOrbCanvas(uniforms.data, cells) }
+    }
+
     fun resetClock() {
         last = null
     }
 
     /** New buffers, every LED dark, only when the lattice changes. */
     private fun prepare(next: Int) {
-        if (next == columns && bitmap != null) return
+        if (next == columns && columns != 0) return
         val count = max(1, next * next)
         phosphor = FloatArray(count * 4)
         cells = FloatArray(count * WispOrbCells.floatsPerCell)
-        val texture = createBitmap(max(1, 2 * next), max(1, next), Bitmap.Config.RGBA_F16, hasAlpha = true, colorSpace = ColorSpace.get(ColorSpace.Named.EXTENDED_SRGB))
-        bitmap = texture
-        pixels = ByteBuffer.allocateDirect(max(1, 2 * next) * max(1, next) * 8).order(ByteOrder.nativeOrder())
-        val input = BitmapShader(texture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_NEAREST }
-        shader.setInputBuffer("cells", input)
+        if (RuntimeShaderSupport.isAvailable()) {
+            val texture = createBitmap(max(1, 2 * next), max(1, next), Bitmap.Config.RGBA_F16, hasAlpha = true, colorSpace = ColorSpace.get(ColorSpace.Named.EXTENDED_SRGB))
+            bitmap = texture
+            pixels = ByteBuffer.allocateDirect(max(1, 2 * next) * max(1, next) * 8).order(ByteOrder.nativeOrder())
+            val input = BitmapShader(texture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_NEAREST }
+            WispOrbShader33.bind(input)
+        } else {
+            bitmap = null
+            pixels = null
+        }
         columns = next
         brush = null
     }
@@ -240,12 +258,15 @@ class WispOrbRenderer private constructor() {
             traces[i * 4 + 3] = sim.agentTrace.newestHarmonic(i)
         }
         WispOrbCells.evaluate(uniforms.data, phosphor, traces, cells)
-        upload()
-        for ((name, slot) in WispOrbShaders.rasterSlots) {
-            val o = slot * 4
-            shader.setFloatUniform(name, uniforms.data[o], uniforms.data[o + 1], uniforms.data[o + 2], uniforms.data[o + 3])
+        if (RuntimeShaderSupport.isAvailable()) {
+            upload()
+            for ((name, slot) in WispOrbShaders.rasterSlots) {
+                val o = slot * 4
+                WispOrbShader33.shader.setFloatUniform(name, uniforms.data[o], uniforms.data[o + 1], uniforms.data[o + 2], uniforms.data[o + 3])
+            }
+            if (brush == null) brush = WispOrbShader33.brush
         }
-        if (brush == null) brush = ShaderBrush(shader)
+        fallbackUniforms = uniforms
         return true
     }
 
@@ -347,5 +368,16 @@ object LivingOrbVoiceSignal {
     private fun smooth(x: Double): Double {
         val t = max(0.0, min(1.0, x))
         return t * t * (3 - 2 * t)
+    }
+}
+
+/** The API 33 Wisp raster shader and its brush, loaded only where [RuntimeShaderSupport] allows. */
+@RequiresApi(33)
+private object WispOrbShader33 {
+    val shader = android.graphics.RuntimeShader(WispOrbShaders.wispOrbFragment)
+    val brush = ShaderBrush(shader)
+
+    fun bind(input: Shader) {
+        shader.setInputBuffer("cells", input)
     }
 }

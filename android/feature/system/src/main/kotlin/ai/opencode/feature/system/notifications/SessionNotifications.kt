@@ -212,6 +212,14 @@ class SessionNotifications internal constructor(private val tokens: PushTokenPro
 
     fun permissionStatus(): NotificationPermission {
         val context = dependency(AppContext)
+        // No notification permission to ask for before API 33: the app's notification switch is the state.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                NotificationPermission.Enabled
+            } else {
+                NotificationPermission.Disabled
+            }
+        }
         if (NotificationManagerCompat.from(context).areNotificationsEnabled() &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         ) return NotificationPermission.Enabled
