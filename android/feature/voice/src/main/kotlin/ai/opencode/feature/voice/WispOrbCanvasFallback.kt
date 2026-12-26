@@ -47,9 +47,9 @@ internal fun DrawScope.drawWispOrbCanvas(data: FloatArray, cells: FloatArray) {
         val shadowRadius = (radiusPt + WispOrbCells.BLEED - 0.2f) * ppp
         drawCircle(
             brush = Brush.radialGradient(
+                colors = listOf(Color(0f, 0f, 0f, 0.42f), Color(0f, 0f, 0f, 0.42f), Color.Transparent),
                 center = shadowCentre,
                 radius = shadowRadius,
-                colorStops = listOf(0f to Color(0f, 0f, 0f, 0.42f), 0.82f to Color(0f, 0f, 0f, 0.42f), 1f to Color.Transparent),
             ),
             radius = shadowRadius,
             center = shadowCentre,
