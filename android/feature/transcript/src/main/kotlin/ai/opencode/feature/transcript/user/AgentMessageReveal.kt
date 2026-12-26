@@ -203,12 +203,14 @@ internal class AgentRevealGlow {
             val path = Path().apply {
                 addRoundRect(
                     RoundRect(
-                        topLeft = Offset(inset, inset),
-                        bottomRight = Offset(size.width - inset, size.height - inset),
+                        left = inset,
+                        top = inset,
+                        right = size.width - inset,
+                        bottom = size.height - inset,
                         topLeftCornerRadius = corner(radiiPt[0]),
-                        bottomLeftCornerRadius = corner(radiiPt[1]),
                         topRightCornerRadius = corner(radiiPt[2]),
                         bottomRightCornerRadius = corner(radiiPt[3]),
+                        bottomLeftCornerRadius = corner(radiiPt[1]),
                     ),
                 )
             }
