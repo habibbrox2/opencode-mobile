@@ -553,7 +553,7 @@ private object DotScopeShader33 {
     val shader = android.graphics.RuntimeShader(DotScopeShaders.dotScopeFragment)
     val brush = ShaderBrush(shader)
 
-    fun bind(input: android.graphics.Shader) {
+    fun bind(input: BitmapShader) {
         shader.setInputBuffer("field", input)
     }
 

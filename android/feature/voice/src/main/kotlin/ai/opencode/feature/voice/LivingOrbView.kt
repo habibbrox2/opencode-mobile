@@ -377,7 +377,7 @@ private object WispOrbShader33 {
     val shader = android.graphics.RuntimeShader(WispOrbShaders.wispOrbFragment)
     val brush = ShaderBrush(shader)
 
-    fun bind(input: Shader) {
+    fun bind(input: BitmapShader) {
         shader.setInputBuffer("cells", input)
     }
 }
