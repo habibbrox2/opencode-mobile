@@ -47,7 +47,9 @@ jobs:
   android:
     needs: changes
     if: needs.changes.outputs.android == 'true'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # Was blacksmith-8vcpu-ubuntu-2404, which never provisioned on this fork (the job queued
+    # unassigned for over an hour); the steps below are unchanged.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       OC_VERSION_CODE: ${{ github.run_number }}
