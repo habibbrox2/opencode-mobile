@@ -205,10 +205,10 @@ internal class AgentRevealGlow {
                     RoundRect(
                         topLeft = Offset(inset, inset),
                         bottomRight = Offset(size.width - inset, size.height - inset),
-                        topLeftRadius = corner(radiiPt[0]),
-                        bottomLeftRadius = corner(radiiPt[1]),
-                        topRightRadius = corner(radiiPt[2]),
-                        bottomRightRadius = corner(radiiPt[3]),
+                        topLeftCornerRadius = corner(radiiPt[0]),
+                        bottomLeftCornerRadius = corner(radiiPt[1]),
+                        topRightCornerRadius = corner(radiiPt[2]),
+                        bottomRightCornerRadius = corner(radiiPt[3]),
                     ),
                 )
             }
