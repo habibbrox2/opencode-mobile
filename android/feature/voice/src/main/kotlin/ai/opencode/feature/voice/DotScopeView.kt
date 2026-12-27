@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import android.util.Half
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -219,7 +220,7 @@ class DotScopeRenderer private constructor() {
         if (next != grid) {
             grid = next
             field = FloatArray(max(1, next.count) * 4)
-            if (RuntimeShaderSupport.isAvailable()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val texture = createBitmap(next.columns, next.rows, Bitmap.Config.RGBA_F16, hasAlpha = true, colorSpace = ColorSpace.get(ColorSpace.Named.EXTENDED_SRGB))
                 bitmap = texture
                 pixels = ByteBuffer.allocateDirect(next.columns * next.rows * 8).order(ByteOrder.nativeOrder())
@@ -266,7 +267,7 @@ class DotScopeRenderer private constructor() {
             // withContext. A handoff/reset also rejects an old surface's completed frame.
             if (generation != clockGeneration) return@withLock false
             PerfTrace.section("dot_scope_publish") {
-                if (RuntimeShaderSupport.isAvailable()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pixels?.let { bitmap?.copyPixelsFromBuffer(it) }
                     if (bitmap !== publishedBitmap) {
                         val input = BitmapShader(checkNotNull(bitmap), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -277,7 +278,7 @@ class DotScopeRenderer private constructor() {
                     DotScopeShader33.uniforms(grid, mode, isDark, state.live, state.glow.x, state.glow.y, state.breath, state.insets?.x, state.insets?.y)
                     if (brush == null) brush = DotScopeShader33.brush
                 }
-                if (!RuntimeShaderSupport.isAvailable()) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                     fallbackFrame = FallbackFrame(grid, mode, isDark, state, field.copyOf())
                 }
             }
@@ -482,7 +483,7 @@ class DotScopeRenderer private constructor() {
         fun prepare() {
             if (prepared) return
             prepared = true
-            if (!RuntimeShaderSupport.isAvailable()) return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
             Thread { runCatching { DotScopeShader33.shader } }.start()
         }
 

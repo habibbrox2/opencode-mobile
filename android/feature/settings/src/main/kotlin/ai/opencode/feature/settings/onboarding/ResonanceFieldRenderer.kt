@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.os.Build
 import androidx.annotation.RequiresApi
 import kotlin.math.PI
 import kotlin.math.abs
@@ -409,7 +410,7 @@ internal class ResonanceFieldRenderer {
         }
         val frame = shown
         if (frame.hasContent) {
-            if (RuntimeShaderSupport.isAvailable()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 drawFrameShader(canvas, frame, width, height)
             } else {
                 drawFrameCanvas(canvas, frame, width, height)

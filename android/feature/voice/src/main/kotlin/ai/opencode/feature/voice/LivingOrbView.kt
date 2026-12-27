@@ -10,6 +10,7 @@ import ai.opencode.core.ui.RuntimeShaderSupport
 import android.graphics.Shader
 import androidx.annotation.RequiresApi
 import android.util.Half
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -207,7 +208,7 @@ class WispOrbRenderer private constructor() {
         val count = max(1, next * next)
         phosphor = FloatArray(count * 4)
         cells = FloatArray(count * WispOrbCells.floatsPerCell)
-        if (RuntimeShaderSupport.isAvailable()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val texture = createBitmap(max(1, 2 * next), max(1, next), Bitmap.Config.RGBA_F16, hasAlpha = true, colorSpace = ColorSpace.get(ColorSpace.Named.EXTENDED_SRGB))
             bitmap = texture
             pixels = ByteBuffer.allocateDirect(max(1, 2 * next) * max(1, next) * 8).order(ByteOrder.nativeOrder())
@@ -258,7 +259,7 @@ class WispOrbRenderer private constructor() {
             traces[i * 4 + 3] = sim.agentTrace.newestHarmonic(i)
         }
         WispOrbCells.evaluate(uniforms.data, phosphor, traces, cells)
-        if (RuntimeShaderSupport.isAvailable()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             upload()
             for ((name, slot) in WispOrbShaders.rasterSlots) {
                 val o = slot * 4

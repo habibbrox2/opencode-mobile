@@ -1,3 +1,4 @@
+import android.os.Build
 package ai.opencode.feature.drawer.catchup
 
 import ai.opencode.core.motion.rememberReduceMotion
@@ -86,7 +87,7 @@ fun CatchUpDriftFieldView(isFinished: Boolean, modifier: Modifier = Modifier) {
             safeTopPx = safeTop.toFloat(),
             safeBottomPx = safeBottom.toFloat(),
         ) ?: return@Canvas
-        if (RuntimeShaderSupport.isAvailable()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             drawRect(CatchUpDriftShader33.brush(frame))
         } else {
             drawCatchUpFallback(frame)

@@ -5,9 +5,11 @@ import android.os.Build
 /**
  * Whether this device can run an AGSL `android.graphics.RuntimeShader` (API 33+).
  *
- * Every shader consumer checks this before touching an API 33 implementation class, and draws
- * its Canvas fallback instead on API 31–32. The check takes the SDK level as a parameter so
- * unit tests can pin the selection for each level without a device.
+ * Every shader consumer checks the SDK level before touching an API 33 implementation class,
+ * and draws its Canvas fallback instead on API 31–32. Call sites write the check as an explicit
+ * `Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU` (the form lint's NewApi check
+ * recognizes); this object is the one definition of the threshold, and the check takes the SDK
+ * level as a parameter so unit tests can pin the selection for each level without a device.
  */
 object RuntimeShaderSupport {
     /** The first API level with `android.graphics.RuntimeShader`. */

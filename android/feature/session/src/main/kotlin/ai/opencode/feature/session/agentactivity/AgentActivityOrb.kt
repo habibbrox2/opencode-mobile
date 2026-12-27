@@ -1,6 +1,6 @@
+import android.os.Build
 package ai.opencode.feature.session.agentactivity
 
-import ai.opencode.core.ui.RuntimeShaderSupport
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -207,7 +207,7 @@ object AgentActivityOrb {
         val side = box + 2 * m
         val packed = pack(field, cells, area = side, size = sizeDp, density = density, dark = dark, out = scratch)
         translate((size.width - box) / 2 - m, (size.height - box) / 2 - m) {
-            if (RuntimeShaderSupport.isAvailable()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val shader = AgentActivityShader33.shader
                 shader.setFloatUniform("header0", packed.header0)
                 shader.setFloatUniform("header1", packed.header1)

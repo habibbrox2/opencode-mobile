@@ -1,3 +1,4 @@
+import android.os.Build
 package ai.opencode.feature.transcript.user
 
 import ai.opencode.core.motion.rememberReduceMotion
@@ -178,7 +179,7 @@ internal class AgentRevealGlow {
     fun DrawScope.draw(light: Double, corners: UserSurfaceCorners, dark: Boolean) {
         if (light <= 1e-4) return
         val (lift, glow) = AgentMessageReveal.colors(dark)
-        if (RuntimeShaderSupport.isAvailable()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             with(AgentRevealShader33) { drawReveal(light, corners, dark, lift, glow) }
         } else {
             drawCanvasFallback(light, corners, lift, glow)

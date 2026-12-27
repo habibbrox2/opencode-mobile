@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import ai.opencode.core.ui.RuntimeShaderSupport
 import android.graphics.Shader
+import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -229,7 +230,7 @@ internal class ConnectionScopeRenderer {
         raster.render(monitor.health, grid, now, elapsed, isStill, highContrast, pixels)
 
         val (main, mainCore) = trace!!
-        if (RuntimeShaderSupport.isAvailable()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             bitmap.setPixels(pixels, 0, grid.columns, 0, 0, grid.columns, grid.rows)
             ConnectionScopeShader33.bind(fieldShader)
             ConnectionScopeShader33.uniforms(grid, isDark, highContrast, main, mainCore, palette)
