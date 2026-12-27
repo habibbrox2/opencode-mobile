@@ -127,15 +127,17 @@ class ComposerKeyboardProgressTests {
         val view = ComposeView(activity)
         activity.setContentView(view)
         var shows = 0
-        // The insets change reaches the focused field's show() on a later frame, and the
-        // Robolectric frame clock runs on real time: poll (bounded) instead of racing it.
+        // The focused field takes focus (and asks for the keys) from a LaunchedEffect that
+        // awaits a frame, and Robolectric's choreographer runs on the paused scheduler clock:
+        // advance virtual time until that effect has run instead of racing it. The fields'
+        // controllable-insets listener asks only while focused (and only once), so the poke
+        // at the controller must come after the focus effect, not before it.
         fun awaitShows(expected: Int) {
-            val deadline = System.nanoTime() + 5_000_000_000L
-            while (shows < expected && System.nanoTime() < deadline) {
+            repeat(200) {
+                if (shows >= expected) return
+                shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS)
                 shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(5)
             }
-            shadowOf(Looper.getMainLooper()).idle()
         }
         val keys = object : SoftwareKeyboardController {
             override fun show() { shows++ }
@@ -156,6 +158,9 @@ class ComposerKeyboardProgressTests {
         val listeners = controller.javaClass.getDeclaredField("mControllableInsetsChangedListeners")
         listeners.isAccessible = true
         assertEquals(2, (listeners.get(controller) as List<*>).size)
+        // Let the focused field take focus first: its effect asks for the keys (one show),
+        // after which the poke below must produce exactly one more.
+        awaitShows(1)
 
         val ime = android.view.WindowInsets.Type.ime()
         val imeId = Class.forName("android.view.InsetsSource").getDeclaredField("ID_IME").getInt(null)
@@ -184,14 +189,12 @@ class ComposerKeyboardProgressTests {
         assertEquals(0, (listeners.get(controller) as List<*>).size)
     }
 
-    /** Lets a few real frames run so any late show() would land before the count is read. */
+    /** Lets a few frames run so any late show() would land before the count is read. */
     private fun pumpFrames() {
-        val deadline = System.nanoTime() + 500_000_000L
-        while (System.nanoTime() < deadline) {
+        repeat(20) {
+            shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS)
             shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(5)
         }
-        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun tap(view: ComposeView, x: Float, y: Float) {
