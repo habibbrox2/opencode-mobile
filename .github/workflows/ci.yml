@@ -88,7 +88,7 @@ jobs:
           code=0
           scripts/check.sh > check.log 2>&1 || code=$?
           if [ "$code" -ne 0 ]; then
-            grep -E "^e: |error:|FAILURE|What went wrong|Unresolved|FAILED|AssertionError" check.log | head -50 | sed 's/^/::error::/' || true
+            grep -E "^e: |Error:|error:|NewApi|Call requires|FAILURE|What went wrong|Unresolved|FAILED|AssertionError|Lint found" check.log | head -50 | sed 's/^/::error::/' || true
             echo "--- check.log tail ---"
             tail -30 check.log
           fi
