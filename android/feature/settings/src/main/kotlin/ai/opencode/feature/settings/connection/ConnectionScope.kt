@@ -194,11 +194,17 @@ internal class ConnectionScopeRenderer {
         if (next != grid) {
             grid = next
             pixels = IntArray(next.count)
-            fields = List(2) {
-                val bitmap = Bitmap.createBitmap(next.columns, next.rows, Bitmap.Config.ARGB_8888)
-                bitmap to BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-                    filterMode = BitmapShader.FILTER_MODE_NEAREST
+            // The field bitmaps feed only the API 33 shader (whose nearest filter is API 33 too);
+            // the Canvas fallback reads `pixels` directly.
+            fields = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                List(2) {
+                    val bitmap = Bitmap.createBitmap(next.columns, next.rows, Bitmap.Config.ARGB_8888)
+                    bitmap to BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                        filterMode = BitmapShader.FILTER_MODE_NEAREST
+                    }
                 }
+            } else {
+                emptyList()
             }
             frameIndex = 0
         }
@@ -207,9 +213,8 @@ internal class ConnectionScopeRenderer {
 
     fun draw(scope: DrawScope, monitor: ConnectionMonitor) {
         val grid = prepareGrid(scope) ?: return
-        if (fields.isEmpty()) return
-        val (bitmap, fieldShader) = fields[frameIndex]
-        frameIndex = (frameIndex + 1) % fields.size
+        val field = fields.getOrNull(frameIndex)
+        if (field != null) frameIndex = (frameIndex + 1) % fields.size
 
         val now = monitor.now()
         val elapsed = min(0.1, now - (lastFrame ?: now))
@@ -231,6 +236,7 @@ internal class ConnectionScopeRenderer {
 
         val (main, mainCore) = trace!!
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val (bitmap, fieldShader) = checkNotNull(field)
             bitmap.setPixels(pixels, 0, grid.columns, 0, 0, grid.columns, grid.rows)
             ConnectionScopeShader33.bind(fieldShader)
             ConnectionScopeShader33.uniforms(grid, isDark, highContrast, main, mainCore, palette)
