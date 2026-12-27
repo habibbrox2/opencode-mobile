@@ -52,11 +52,10 @@ the run number, so if Play already took that code, start a new run instead.
 
 ## Credentials
 
-Nothing is stored in GitHub secrets. The `publish` job assumes
-`arn:aws:iam::604439173067:role/github/opencode-mobile-release` over GitHub OIDC; the role
-trusts only `android-release.yml` on `refs/heads/dev` in environment `release` (`anomalyco/secrets`).
-It reads `opencode-mobile/release/*` from AWS Secrets Manager, step by step
-(`with-secrets.sh`):
+Signing secrets are GitHub repo secrets on this fork, passed only as env to the step that uses
+each (`android-release.yml`, publish job). The keystore files themselves live outside the repo
+at `F:\Development\Projects\opencode-mobile-keystores\` (never commit them); back that directory
+up encrypted — GitHub secrets cannot be read back.
 
 - `ANDROID_UPLOAD_KEYSTORE_BASE64` and `ANDROID_UPLOAD_KEYSTORE_PASSWORD`: the Play upload key
   (PKCS12), alias from the `release` environment's `ANDROID_UPLOAD_KEY_ALIAS` variable.
@@ -66,7 +65,9 @@ It reads `opencode-mobile/release/*` from AWS Secrets Manager, step by step
   each other. If this key is lost, everyone who installed from GitHub has to uninstall before
   they can update. `sign-apk.sh` holds the SHA-256 of its certificate and fails the release
   before the Play upload when the keystore holds any other key.
-- `PLAY_SERVICE_ACCOUNT_JSON`: the Play publishing service account.
+- `PLAY_SERVICE_ACCOUNT_JSON`: the Play publishing service account. Optional on this fork:
+  when it is unset the workflow warns and skips the Play upload, then still tags and publishes
+  the signed sideload APK to the GitHub release.
 
 ## Google Play
 

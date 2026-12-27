@@ -10,7 +10,7 @@
 
 # SHA-256 of the sideload key's certificate. An APK signed with any other key
 # can't update an installed one.
-SIDELOAD_CERT_SHA256=20f14410393ac82a006493a4d3f2deaf4b348d391ab174b240c1ab1efec29441
+SIDELOAD_CERT_SHA256=5f4ca801b5dc4ea843ee201d025fb260c9221027a05e9ae091976cee74e9dacf
 
 [ $# -eq 2 ] || die "Usage: sign-apk.sh <unsigned.apk> <signed.apk>"
 : "${ANDROID_SIDELOAD_KEYSTORE_BASE64:?}" "${ANDROID_SIDELOAD_KEYSTORE_PASSWORD:?}" "${ANDROID_HOME:?}"
