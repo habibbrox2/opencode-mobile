@@ -290,4 +290,23 @@ class DotScopeSimulationTests {
         assertFalse(DotScopeRenderer.isQuiet(lastHeard = 10.0, now = 11.0))
         assertTrue(DotScopeRenderer.isQuiet(lastHeard = 10.0, now = 10 + DotScopeRenderer.QUIET_AFTER + 0.01))
     }
+
+    /** The Canvas fallback's dot maths (API 31-32): the shader's power, alpha and radius. */
+    @Test fun canvasFallbackDotMathsCombineBothVoices() {
+        assertEquals(0f, DotScopeRenderer.dotPower(you = 0f, agent = 0f), 0.0001f)
+        assertEquals(1f, DotScopeRenderer.dotPower(you = 1f, agent = 0f), 0.0001f)
+        assertEquals(0.75f, DotScopeRenderer.dotPower(you = 0.5f, agent = 0.5f), 0.0001f)
+
+        val unlit = DotScopeRenderer.dotAlpha(power = 0f, fresh = 1f, dark = true, live = 1f, yn = 0f)
+        assertEquals(0.06f, unlit, 0.001f)
+        val lit = DotScopeRenderer.dotAlpha(power = 1f, fresh = 1f, dark = true, live = 1f, yn = 0f)
+        assertEquals(0.96f, lit, 0.001f)
+        assertTrue(DotScopeRenderer.dotAlpha(power = 0.5f, fresh = 0f, dark = true, live = 1f, yn = 0f) <
+            DotScopeRenderer.dotAlpha(power = 0.5f, fresh = 1f, dark = true, live = 1f, yn = 0f))
+
+        val small = DotScopeRenderer.dotRadius(power = 0f, fresh = 1f, pitch = 10f, blur = 0f)
+        val big = DotScopeRenderer.dotRadius(power = 1f, fresh = 1f, pitch = 10f, blur = 0f)
+        assertTrue(big > small)
+        assertTrue(DotScopeRenderer.dotRadius(power = 1f, fresh = 1f, pitch = 10f, blur = 1f) > big)
+    }
 }

@@ -5,6 +5,8 @@ import ai.opencode.core.sharing.FileDirectory
 import ai.opencode.core.sharing.SharedKey
 import ai.opencode.core.sharing.shared
 import ai.opencode.core.ui.OpenCodeButtonMenu
+import ai.opencode.core.ui.PlatformBackPriorities
+import ai.opencode.core.ui.registerPlatformBack
 import ai.opencode.core.ui.OpenCodeIcon
 import ai.opencode.core.ui.OpenCodeIconSize
 import ai.opencode.core.ui.OpenCodeMinTapTarget
@@ -16,8 +18,6 @@ import ai.opencode.feature.composer.plusmenu.findActivity
 import ai.opencode.server.model.AgentDisplayName
 import ai.opencode.server.model.OpenCodeAutocompleteAgent
 import android.os.SystemClock
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -228,9 +228,8 @@ private fun AgentMenuBackHandler(enabled: Boolean, onBack: () -> Unit) {
     val currentOnBack by rememberUpdatedState(onBack)
     DisposableEffect(activity, enabled) {
         if (!enabled) return@DisposableEffect onDispose { }
-        val callback = OnBackInvokedCallback { currentOnBack() }
-        activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
-        onDispose { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+        val unregister = activity.registerPlatformBack(PlatformBackPriorities.OVERLAY) { currentOnBack() }
+        onDispose { unregister() }
     }
 }
 

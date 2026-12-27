@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
+import ai.opencode.core.ui.rememberTouchExplorationEnabled
 
 // The meter, its client and the probe type are in `ShellOutputMeter.kt`; the engine in
 // `agentactivity/ShellPromptGlyph.kt`.

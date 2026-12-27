@@ -127,6 +127,18 @@ class ComposerKeyboardProgressTests {
         val view = ComposeView(activity)
         activity.setContentView(view)
         var shows = 0
+        // The focused field takes focus (and asks for the keys) from a LaunchedEffect that
+        // awaits a frame, and Robolectric's choreographer runs on the paused scheduler clock:
+        // advance virtual time until that effect has run instead of racing it. The fields'
+        // controllable-insets listener asks only while focused (and only once), so the poke
+        // at the controller must come after the focus effect, not before it.
+        fun awaitShows(expected: Int) {
+            repeat(200) {
+                if (shows >= expected) return
+                shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
         val keys = object : SoftwareKeyboardController {
             override fun show() { shows++ }
             override fun hide() {}
@@ -146,6 +158,9 @@ class ComposerKeyboardProgressTests {
         val listeners = controller.javaClass.getDeclaredField("mControllableInsetsChangedListeners")
         listeners.isAccessible = true
         assertEquals(2, (listeners.get(controller) as List<*>).size)
+        // Let the focused field take focus first: its effect asks for the keys (one show),
+        // after which the poke below must produce exactly one more.
+        awaitShows(1)
 
         val ime = android.view.WindowInsets.Type.ime()
         val imeId = Class.forName("android.view.InsetsSource").getDeclaredField("ID_IME").getInt(null)
@@ -163,13 +178,23 @@ class ComposerKeyboardProgressTests {
         val onControlsChanged = controller.javaClass.getMethod("onControlsChanged", controls.javaClass)
         val showsAfterFocus = shows
         onControlsChanged.invoke(controller, controls)
+        awaitShows(showsAfterFocus + 1)
         assertEquals(showsAfterFocus + 1, shows)
         onControlsChanged.invoke(controller, noControls)
         onControlsChanged.invoke(controller, controls)
+        pumpFrames()
         assertEquals(showsAfterFocus + 1, shows)
 
         view.disposeComposition()
         assertEquals(0, (listeners.get(controller) as List<*>).size)
+    }
+
+    /** Lets a few frames run so any late show() would land before the count is read. */
+    private fun pumpFrames() {
+        repeat(20) {
+            shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
     }
 
     private fun tap(view: ComposeView, x: Float, y: Float) {

@@ -8,6 +8,9 @@ import ai.opencode.core.motion.rememberReduceMotion
 import ai.opencode.core.sharing.SharedKeys
 import ai.opencode.core.sharing.shared
 import ai.opencode.core.ui.OpenCodeTextStyles
+import ai.opencode.core.ui.PlatformBackPriorities
+import ai.opencode.core.ui.registerPlatformBack
+import ai.opencode.core.ui.rememberTouchExplorationEnabled
 import ai.opencode.core.ui.OpenCodeTheme
 import ai.opencode.core.ui.drawerPanSelectionHandles
 import ai.opencode.feature.media.AgentImageViewport
@@ -52,9 +55,6 @@ import ai.opencode.feature.transcript.user.UserMessageRun
 import ai.opencode.feature.transcript.user.findActivity
 import ai.opencode.feature.transcript.user.userRunJoin
 import android.os.SystemClock
-import android.view.accessibility.AccessibilityManager
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -172,11 +172,10 @@ private fun ReplySelectionBackHandler(selection: TranscriptReplySelection) {
     if (!selection.isSelected || WindowInsets.isImeVisible) return
     val activity = LocalContext.current.findActivity() ?: return
     DisposableEffect(activity, selection) {
-        val callback = OnBackInvokedCallback { selection.clear(byReader = true) }
         // At the app's own priority, registered as the selection begins: what opens over it later
         // (the drawer, a menu, an in-window sheet) registers after it and takes Back first.
-        activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
-        onDispose { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+        val unregister = activity.registerPlatformBack(PlatformBackPriorities.DEFAULT) { selection.clear(byReader = true) }
+        onDispose { unregister() }
     }
 }
 
@@ -926,19 +925,7 @@ private class PresentedConfigurationState(initial: TranscriptConfiguration) {
 }
 
 @Composable
-private fun rememberTouchExploration(): Boolean {
-    val context = LocalContext.current
-    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
-    var enabled by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
-    DisposableEffect(manager) {
-        if (manager == null) return@DisposableEffect onDispose {}
-        val listener = AccessibilityManager.TouchExplorationStateChangeListener { enabled = it }
-        enabled = manager.isTouchExplorationEnabled
-        manager.addTouchExplorationStateChangeListener(listener)
-        onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
-    }
-    return enabled
-}
+private fun rememberTouchExploration(): Boolean = rememberTouchExplorationEnabled()
 
 /** Until the session supplies its Working line (activity orb + title), a quiet label. */
 @Composable

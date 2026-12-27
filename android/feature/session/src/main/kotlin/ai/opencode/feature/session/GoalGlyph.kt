@@ -28,6 +28,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.flow.first
+import ai.opencode.core.ui.rememberTouchExplorationEnabled
 
 internal val GOAL_GLYPH_SIZE = 18.dp
 

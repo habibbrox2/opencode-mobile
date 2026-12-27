@@ -47,7 +47,9 @@ jobs:
   android:
     needs: changes
     if: needs.changes.outputs.android == 'true'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # Was blacksmith-8vcpu-ubuntu-2404, which never provisioned on this fork (the job queued
+    # unassigned for over an hour); the steps below are unchanged.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       OC_VERSION_CODE: ${{ github.run_number }}
@@ -81,15 +83,31 @@ jobs:
 
       - name: Check (translations, assemble, lint, unit tests)
         working-directory: android
-        run: scripts/check.sh
+        # Surface the failure's key lines as annotations (visible on the PR without opening logs).
+        run: |
+          code=0
+          scripts/check.sh > check.log 2>&1 || code=$?
+          if [ "$code" -ne 0 ]; then
+            find . -name "lint-results-*.txt" -path "*reports*" | xargs grep -h "Error:" 2>/dev/null | sort -u | head -45 | sed 's/^/::error::/' || true
+            find . -path "*test-results*" -name "TEST-*.xml" | xargs grep -h "<failure message=" 2>/dev/null | head -10 | sed -E 's/.*message="([^"]*)".*/::error::\1/' || true
+            grep -E "^e: |Error:|error:|NewApi|Call requires|FAILURE|What went wrong|Unresolved|FAILED|AssertionError|expected:<|Lint found" check.log | head -50 | sed 's/^/::error::/' || true
+            echo "--- check.log tail ---"
+            tail -30 check.log
+          fi
+          exit "$code"
 
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk "opencode-android-${OC_VERSION_SUFFIX}.apk"
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk "opencode-android-${OC_VERSION_SUFFIX}.apk"
+          sha256sum "opencode-android-${OC_VERSION_SUFFIX}.apk" > "opencode-android-${OC_VERSION_SUFFIX}.apk.sha256"
+          cat "opencode-android-${OC_VERSION_SUFFIX}.apk.sha256"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: opencode-android-${{ env.OC_VERSION_SUFFIX }}
-          path: opencode-android-${{ env.OC_VERSION_SUFFIX }}.apk
+          path: |
+            opencode-android-${{ env.OC_VERSION_SUFFIX }}.apk
+            opencode-android-${{ env.OC_VERSION_SUFFIX }}.apk.sha256
           retention-days: 30
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -100,6 +118,93 @@ jobs:
             android/**/build/reports/
             android/**/build/test-results/
           retention-days: 7
+
+
+  android-api31:
+    needs: [changes, android]
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Short SHA
+        run: echo "SHORT=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: opencode-android-${{ env.SHORT }}
+
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: platform-tools build-tools;37.0.0
+
+      - name: Verify the APK checksum and minimum SDK
+        run: |
+          fail=0
+          sha256sum -c "opencode-android-${SHORT}.apk.sha256" || { echo "::error::APK checksum mismatch"; fail=1; }
+          aapt2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          badging="$("$aapt2" dump badging "opencode-android-${SHORT}.apk" 2>&1)"
+          echo "$badging" | grep -E "minSdkVersion|sdkVersion|targetSdkVersion|launchable-activity" | sed 's/^/::warning::badging: /' || true
+          if ! grep -Eq "minSdkVersion:'31'|sdkVersion:'31'" <<< "$badging"; then
+            manifest="$("$aapt2" dump xmltree "opencode-android-${SHORT}.apk" AndroidManifest.xml 2>&1)"
+            echo "$manifest" | grep -i "minSdk" | sed 's/^/::warning::manifest: /' || true
+            grep -Eq "minSdkVersion\(0x0101020c\)=\(type 0x10\)0x1f" <<< "$manifest" || { echo "::error::APK does not declare minSdk 31"; fail=1; }
+          fi
+          exit "$fail"
+
+      # On ubuntu-24.04 the runner user cannot open /dev/kvm, so the emulator drops to slow
+      # software emulation and never finishes booting; open the device up before launching.
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules || true
+          sudo udevadm trigger --name-match=kvm || true
+          sudo chmod 666 /dev/kvm 2>/dev/null || true
+          echo "::warning::kvm: $(ls -l /dev/kvm 2>&1) groups=$(id -Gn)"
+
+      # Android 12 (API 31) cannot load RuntimeShader (API 33): installs and launches the debug
+      # APK with its Canvas fallbacks, and keeps the logcat when startup fails.
+      - name: Install and launch on an Android 12 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 900
+          pre-emulator-launch-script: |
+            echo "::warning::pre-launch: avd-home=${ANDROID_AVD_HOME}"
+            ls "${ANDROID_AVD_HOME}" | sed 's/^/::warning::pre-launch ls: /'
+            "$ANDROID_HOME/emulator/emulator" -version 2>&1 | head -2 | sed 's/^/::warning::emulator: /'
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            echo "::warning::stage: devices"
+            adb devices
+            echo "::warning::stage: sdk=$(adb shell getprop ro.build.version.sdk 2>&1) boot=$(adb shell getprop sys.boot_completed 2>&1)"
+            echo "::warning::stage: install"
+            adb install -r "opencode-android-${SHORT}.apk"
+            echo "::warning::stage: install ok"
+            echo "::warning::stage: am start"
+            adb shell am start -W -n ai.opencode.mobilecode.debug/ai.opencode.app.MainActivity
+            echo "::warning::stage: am start returned"
+            sleep 8
+            adb logcat -d -t 300 2>/dev/null | grep -E "FATAL|AndroidRuntime|Process: ai.opencode" | head -8 | sed 's/^/::warning::logcat: /' || true
+            echo "::warning::stage: pid=$(adb shell pidof ai.opencode.mobilecode.debug 2>&1)"
+            test -n "$(adb shell pidof ai.opencode.mobilecode.debug)" || { adb logcat -d > api31-logcat.txt; adb shell dumpsys activity activities > api31-activities.txt; echo "::error::The app did not stay running on API 31 (logcat uploaded)."; exit 1; }
+            echo "::warning::stage: app alive on API 31"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: api31-failure-${{ env.SHORT }}
+          path: |
+            api31-logcat.txt
+            api31-activities.txt
+          retention-days: 7
+          if-no-files-found: ignore
 
 
   relay:

@@ -1,16 +1,19 @@
 package ai.opencode.feature.drawer.catchup
+import android.os.Build
 
 import ai.opencode.core.motion.rememberReduceMotion
 import ai.opencode.core.ui.OpenCodeTheme
-import android.graphics.RuntimeShader
-import android.view.accessibility.AccessibilityManager
+import ai.opencode.core.ui.RuntimeShaderSupport
+import androidx.annotation.RequiresApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -20,19 +23,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import ai.opencode.core.ui.rememberTouchExplorationEnabled
 
 /**
  * The calm dot-matrix Drift field behind the Catch Up stack that blooms as the last card goes, an
- * AGSL [RuntimeShader]. Reduce Motion holds one still frame; the field pauses while the screen
+ * AGSL shader on API 33+, the same field as Canvas circles below it. Reduce Motion holds one still frame; the field pauses while the screen
  * isn't resumed. Draw it edge to edge: the stage centre comes from the system-bar and cutout insets
  * plus the header and footer.
  */
@@ -69,7 +75,7 @@ fun CatchUpDriftFieldView(isFinished: Boolean, modifier: Modifier = Modifier) {
 
     Canvas(modifier.clearAndSetSemantics {}) {
         val scale = density.density
-        val shader = renderer.update(
+        val frame = renderer.frame(
             widthPx = size.width,
             heightPx = size.height,
             scale = scale,
@@ -81,33 +87,22 @@ fun CatchUpDriftFieldView(isFinished: Boolean, modifier: Modifier = Modifier) {
             safeTopPx = safeTop.toFloat(),
             safeBottomPx = safeBottom.toFloat(),
         ) ?: return@Canvas
-        drawRect(ShaderBrush(shader))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            drawRect(CatchUpDriftShader33.brush(frame))
+        } else {
+            drawCatchUpFallback(frame)
+        }
     }
 }
 
 private const val FRAME_SLACK_SECONDS = 0.002
 
 
-@Composable
-internal fun rememberTouchExplorationEnabled(): Boolean {
-    val context = LocalContext.current
-    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
-    var enabled by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
-    DisposableEffect(manager) {
-        if (manager == null) return@DisposableEffect onDispose {}
-        val listener = AccessibilityManager.TouchExplorationStateChangeListener { enabled = it }
-        enabled = manager.isTouchExplorationEnabled
-        manager.addTouchExplorationStateChangeListener(listener)
-        onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
-    }
-    return enabled
-}
-/** Owns the shader and its uniforms. */
+/** Owns the field's frame maths; the API 33 shader and the Canvas fallback both draw it. */
 internal class CatchUpDriftRenderer {
-    private val shader = RuntimeShader(SHADER)
     private val startTime = clock()
 
-    fun update(
+    fun frame(
         widthPx: Float,
         heightPx: Float,
         scale: Float,
@@ -118,7 +113,7 @@ internal class CatchUpDriftRenderer {
         isDark: Boolean,
         safeTopPx: Float,
         safeBottomPx: Float,
-    ): RuntimeShader? {
+    ): CatchUpDriftFrame? {
         if (widthPx < 1 || heightPx < 1 || scale <= 0) return null
         val widthPt = widthPx / scale
         val heightPt = heightPx / scale
@@ -155,22 +150,28 @@ internal class CatchUpDriftRenderer {
         val centreX = widthPt * 0.5f
         val centreY = (stageTop + stageBottom) * 0.5f
 
-        val palette = if (isDark) DARK else LIGHT
-        shader.setFloatUniform("grid", PITCH_PT * scale, cols, rows, scale)
-        shader.setFloatUniform("origin", originXPt * scale, originYPt * scale, heightPx, if (isDark) 1f else 0f)
-        shader.setFloatUniform("look", time, level, swell, finishTime)
-        shader.setFloatUniform("centre", centreX, centreY, 82f, 42f)
-        shader.setFloatUniform("you", palette[0], palette[1], palette[2], 1f)
-        shader.setFloatUniform("youCore", palette[3], palette[4], palette[5], 1f)
-        shader.setFloatUniform("agent", palette[6], palette[7], palette[8], 1f)
-        shader.setFloatUniform("agentCore", palette[9], palette[10], palette[11], 1f)
-        return shader
+        return CatchUpDriftFrame(
+            cols = cols.toInt(),
+            rows = rows.toInt(),
+            pitchPx = PITCH_PT * scale,
+            originXPx = originXPt * scale,
+            originYPx = originYPt * scale,
+            scale = scale,
+            time = time,
+            level = level,
+            swell = swell,
+            finishTime = finishTime,
+            centreXPt = centreX,
+            centreYPt = centreY,
+            dark = isDark,
+            palette = if (isDark) DARK else LIGHT,
+        )
     }
 
     companion object {
         /**
          * The field drifts over seconds, so it's drawn 30 times a second. Android draws it at the
-         * screen's own density: a [RuntimeShader] brush has no cheaper lower-resolution target
+         * screen's own density: a shader brush has no cheaper lower-resolution target
          * short of an offscreen hardware renderer.
          */
         const val FRAMES_PER_SECOND = 30
@@ -181,6 +182,87 @@ internal class CatchUpDriftRenderer {
 
         /** The frame clock's base (`System.nanoTime`) in seconds. */
         fun clock(): Double = System.nanoTime() / 1e9
+
+        /** One dot of the Canvas fallback, from the shader's own per-dot maths. */
+        fun dotVisual(frame: CatchUpDriftFrame, column: Int, row: Int): CatchUpDriftDot? {
+            if (column !in 0 until frame.cols || row !in 0 until frame.rows) return null
+            val pitch = frame.pitchPx
+            val centerXPx = frame.originXPx + (column + 0.5f) * pitch
+            val centerYPx = frame.originYPx + (row + 0.5f) * pitch
+            val ptX = centerXPx / frame.scale - frame.centreXPt
+            val ptY = centerYPx / frame.scale - frame.centreYPt
+            val dist = kotlin.math.sqrt(ptX * ptX + ptY * ptY)
+            val time = frame.time
+            val breath = 0.5f + 0.5f * sin(6.2831853f * time / 3.8f)
+            val qx = ptX / 105f + 3.7f
+            val qy = ptY / 105f + 1.9f
+            val wx = driftFbm(qx, qy + time * 0.04f)
+            val wy = driftFbm(qx + 5.2f, qy - time * 0.035f)
+            val n = driftFbm(qx + 1.4f * wx + time * 0.045f, qy + 1.4f * wy - time * 0.025f)
+            var intensity = 0.05f + 0.28f * n * n * (0.85f + 0.15f * breath)
+            val pulse = frame.swell * (0.55f + 0.45f * breath) * exp(-dist * dist / (2f * 195f * 195f))
+            intensity += 0.24f * pulse
+
+            val clearStrength = if (frame.finishTime < 0f) 0f else (frame.finishTime / 0.3f).coerceIn(0f, 1f)
+            val ex = ptX / (82f + 32f)
+            val ey = ptY / (42f + 24f)
+            val e = kotlin.math.sqrt(ex * ex + ey * ey)
+            val clearing = 1f + (0.55f + 0.45f * smoothstep(0.45f, 1.15f, e) - 1f) * clearStrength
+            val power = (intensity * frame.level * clearing).coerceIn(0f, 1f)
+            val ratio = (wx + (0.68f - wx) * (pulse * 0.8f).coerceIn(0f, 0.55f)).coerceIn(0f, 1f)
+
+            val a0 = if (frame.dark) 0.022f else 0.032f
+            val top = if (frame.dark) 0.36f else 0.40f
+            val alpha = a0 + (top - a0) * power.pow(if (frame.dark) 1.05f else 0.95f)
+            val radius = (0.24f + 0.13f * power.pow(0.65f)) * pitch
+            val haloAlpha = 0.10f * power * power * 0.5f
+            val core = (power * power * 1.1f).coerceIn(0f, 0.9f) * 0.5f
+            val palette = frame.palette
+            // Per channel: agent colour warmed to the you colour by the dot's ratio.
+            fun component(offset: Int): Float {
+                val you = palette[offset] + (palette[offset + 3] - palette[offset]) * core
+                val agent = palette[offset + 6] + (palette[offset + 9] - palette[offset + 6]) * core
+                return (agent + (you - agent) * ratio).coerceIn(0f, 1f)
+            }
+            return CatchUpDriftDot(
+                centerXPx = centerXPx,
+                centerYPx = centerYPx,
+                radiusPx = radius,
+                haloRadiusPx = radius + 0.36f * pitch,
+                haloAlpha = haloAlpha,
+                alpha = alpha,
+                r = component(0),
+                g = component(1),
+                b = component(2),
+            )
+        }
+
+        private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+            val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+
+        private fun driftHash(x: Float, y: Float): Float {
+            val value = sin(x * 127.1f + y * 311.7f) * 43758.5453f
+            return value - floor(value)
+        }
+
+        private fun driftNoise(x: Float, y: Float): Float {
+            val ix = floor(x)
+            val iy = floor(y)
+            val fx = x - ix
+            val fy = y - iy
+            val ux = fx * fx * (3f - 2f * fx)
+            val uy = fy * fy * (3f - 2f * fy)
+            val a = driftHash(ix, iy)
+            val b = driftHash(ix + 1f, iy)
+            val c = driftHash(ix, iy + 1f)
+            val d = driftHash(ix + 1f, iy + 1f)
+            return (a + (b - a) * ux) * (1f - uy) + (c + (d - c) * ux) * uy
+        }
+
+        private fun driftFbm(x: Float, y: Float): Float =
+            0.62f * driftNoise(x, y) + 0.38f * driftNoise(x * 2.03f + 7.1f, y * 2.03f + 7.1f)
 
         /** Warm for you, cool for the agent (base, core). */
         val DARK = floatArrayOf(
@@ -274,5 +356,69 @@ internal class CatchUpDriftRenderer {
               return half4(half3(col * alpha), half(alpha));
             }
         """.trimIndent()
+    }
+}
+
+/** The field's frame maths, drawn by the shader on API 33+ and by Canvas circles below it. */
+internal data class CatchUpDriftFrame(
+    val cols: Int,
+    val rows: Int,
+    val pitchPx: Float,
+    val originXPx: Float,
+    val originYPx: Float,
+    val scale: Float,
+    val time: Float,
+    val level: Float,
+    val swell: Float,
+    val finishTime: Float,
+    val centreXPt: Float,
+    val centreYPt: Float,
+    val dark: Boolean,
+    val palette: FloatArray,
+)
+
+/** What one dot of the Canvas fallback draws. */
+internal data class CatchUpDriftDot(
+    val centerXPx: Float,
+    val centerYPx: Float,
+    val radiusPx: Float,
+    val haloRadiusPx: Float,
+    val haloAlpha: Float,
+    val alpha: Float,
+    val r: Float,
+    val g: Float,
+    val b: Float,
+)
+
+/** The API 33 shader and its uniforms, loaded only where [RuntimeShaderSupport] allows. */
+@RequiresApi(33)
+private object CatchUpDriftShader33 {
+    private val shader = android.graphics.RuntimeShader(CatchUpDriftRenderer.SHADER)
+
+    fun brush(frame: CatchUpDriftFrame): ShaderBrush {
+        val palette = frame.palette
+        shader.setFloatUniform("grid", frame.pitchPx, frame.cols.toFloat(), frame.rows.toFloat(), frame.scale)
+        shader.setFloatUniform("origin", frame.originXPx, frame.originYPx, 0f, if (frame.dark) 1f else 0f)
+        shader.setFloatUniform("look", frame.time, frame.level, frame.swell, frame.finishTime)
+        shader.setFloatUniform("centre", frame.centreXPt, frame.centreYPt, 82f, 42f)
+        shader.setFloatUniform("you", palette[0], palette[1], palette[2], 1f)
+        shader.setFloatUniform("youCore", palette[3], palette[4], palette[5], 1f)
+        shader.setFloatUniform("agent", palette[6], palette[7], palette[8], 1f)
+        shader.setFloatUniform("agentCore", palette[9], palette[10], palette[11], 1f)
+        return ShaderBrush(shader)
+    }
+}
+
+/** The drift field as Canvas circles: the shader's per-dot maths, drawn dot by dot. */
+private fun DrawScope.drawCatchUpFallback(frame: CatchUpDriftFrame) {
+    for (row in 0 until frame.rows) {
+        for (column in 0 until frame.cols) {
+            val dot = CatchUpDriftRenderer.dotVisual(frame, column, row) ?: continue
+            val centre = Offset(dot.centerXPx, dot.centerYPx)
+            if (dot.haloAlpha > 0.01f) {
+                drawCircle(Color(dot.r, dot.g, dot.b, dot.haloAlpha), dot.haloRadiusPx, centre)
+            }
+            drawCircle(Color(dot.r, dot.g, dot.b, dot.alpha), dot.radiusPx, centre)
+        }
     }
 }

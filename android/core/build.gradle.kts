@@ -19,6 +19,8 @@ dependencies {
     api(libs.compose.ui.tooling.preview)
     debugApi(libs.compose.ui.tooling)
     api(libs.androidx.core.ktx)
+    // PlatformBack's pre-API-33 fallback (OnBackPressedDispatcher).
+    implementation(libs.androidx.activity.ktx)
     api(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.datastore.preferences)

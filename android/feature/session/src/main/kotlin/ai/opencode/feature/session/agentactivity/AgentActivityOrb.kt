@@ -1,5 +1,9 @@
 package ai.opencode.feature.session.agentactivity
+import android.os.Build
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
@@ -7,11 +11,12 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
  * Draws the orb: its soft radial glow, then each dot with its white-hot core and a faint halo, in
- * one GPU pass via [AgentActivityShaders.orbShader].
+ * one GPU pass via [AgentActivityShader33] on API 33+, Canvas circles below it.
  */
 object AgentActivityOrb {
     /** The glow's spill past the layout box, in the box's own unit. */
@@ -201,18 +206,87 @@ object AgentActivityOrb {
         val m = margin(sizeDp) * density
         val side = box + 2 * m
         val packed = pack(field, cells, area = side, size = sizeDp, density = density, dark = dark, out = scratch)
-        val shader = AgentActivityShaders.orbShader
-        shader.setFloatUniform("header0", packed.header0)
-        shader.setFloatUniform("header1", packed.header1)
-        shader.setFloatUniform("glowRGB", packed.glowRGB)
-        shader.setFloatUniform("neutral", packed.neutral)
-        shader.setFloatUniform("neutralCore", packed.neutralCore)
-        shader.setFloatUniform("accent", packed.accent)
-        shader.setFloatUniform("accentCore", packed.accentCore)
-        shader.setFloatUniform("cells", packed.cells)
         translate((size.width - box) / 2 - m, (size.height - box) / 2 - m) {
-            drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, side, side, AgentActivityShaders.orbPaint) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val shader = AgentActivityShader33.shader
+                shader.setFloatUniform("header0", packed.header0)
+                shader.setFloatUniform("header1", packed.header1)
+                shader.setFloatUniform("glowRGB", packed.glowRGB)
+                shader.setFloatUniform("neutral", packed.neutral)
+                shader.setFloatUniform("neutralCore", packed.neutralCore)
+                shader.setFloatUniform("accent", packed.accent)
+                shader.setFloatUniform("accentCore", packed.accentCore)
+                shader.setFloatUniform("cells", packed.cells)
+                drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, side, side, AgentActivityShader33.paint) }
+            } else {
+                drawCanvasFallback(packed)
+            }
         }
+    }
+
+    /** The shader's field as Canvas circles, for API 31–32: same packed cells, same dot maths. */
+    private fun DrawScope.drawCanvasFallback(packed: Packed) {
+        val originX = packed.header0[0]
+        val originY = packed.header0[1]
+        val pitch = packed.header0[2]
+        val glowAmount = packed.header1[0]
+        val glowPeak = packed.header1[1]
+        val isDark = packed.header1[2] > 0.5f
+        val a0 = packed.header1[3]
+        if (pitch <= 0f) return
+        val centre = Offset(originX + pitch * 3.5f, originY + pitch * 3.5f)
+
+        if (glowAmount > 1e-3f && glowPeak > 0f) {
+            val reach = 3.6f * 2.2f * pitch
+            val peak = min(1f, glowAmount) * glowPeak
+            val glowColor = Color(packed.glowRGB[0], packed.glowRGB[1], packed.glowRGB[2], peak)
+            drawCircle(
+                brush = Brush.radialGradient(listOf(glowColor, Color.Transparent), center = centre, radius = reach),
+                radius = reach,
+                center = centre,
+            )
+        }
+
+        val top = if (isDark) 0.96f else 1f
+        for (index in 0 until 49) {
+            val base = index * 4
+            val dotSize = packed.cells[base + 3]
+            if (dotSize <= 0f) continue
+            val row = index / 7
+            val column = index % 7
+            val dotCentre = Offset(originX + (column + 0.5f) * pitch, originY + (row + 0.5f) * pitch)
+            val p = packed.cells[base].coerceIn(0f, 1f)
+            val fresh = packed.cells[base + 1].coerceIn(0f, 1f)
+            val accentMix = packed.cells[base + 2].coerceIn(0f, 1f)
+            val shrink = 1f + ((0.82f + 0.18f * fresh) - 1f) * smoothstep(0.03f, 0.2f, p)
+            val radius = (0.25f + 0.17f * p.pow(0.6f)) * shrink * pitch * dotSize
+            val expPow = (if (isDark) 0.9f else 0.75f) * (1.4f - 0.4f * fresh)
+            val dotAlpha = a0 + (top - a0) * p.pow(expPow)
+            val core = (p * p * 1.1f).coerceIn(0f, 0.9f) * (0.3f + 0.7f * fresh)
+            val rgb = FloatArray(3) { channel ->
+                val neutral = packed.neutral[channel] + (packed.neutralCore[channel] - packed.neutral[channel]) * core
+                val accent = packed.accent[channel] + (packed.accentCore[channel] - packed.accent[channel]) * core
+                neutral + (accent - neutral) * accentMix
+            }
+            val haloPeak = 0.22f * p * p
+            if (haloPeak > 0.008f) {
+                drawCircle(
+                    color = Color(rgb[0], rgb[1], rgb[2], haloPeak * 0.5f),
+                    radius = radius + 0.5f * pitch,
+                    center = dotCentre,
+                )
+            }
+            drawCircle(
+                color = Color(rgb[0], rgb[1], rgb[2], dotAlpha),
+                radius = radius,
+                center = dotCentre,
+            )
+        }
+    }
+
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 }
 
