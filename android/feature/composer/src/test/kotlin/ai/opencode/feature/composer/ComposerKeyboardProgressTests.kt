@@ -163,13 +163,20 @@ class ComposerKeyboardProgressTests {
         val onControlsChanged = controller.javaClass.getMethod("onControlsChanged", controls.javaClass)
         val showsAfterFocus = shows
         onControlsChanged.invoke(controller, controls)
+        pumpFrames()
         assertEquals(showsAfterFocus + 1, shows)
         onControlsChanged.invoke(controller, noControls)
         onControlsChanged.invoke(controller, controls)
+        pumpFrames()
         assertEquals(showsAfterFocus + 1, shows)
 
         view.disposeComposition()
         assertEquals(0, (listeners.get(controller) as List<*>).size)
+    }
+
+    /** The insets change reaches the fields' effects on a later frame; pump some before reading state. */
+    private fun pumpFrames() {
+        repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS) }
     }
 
     private fun tap(view: ComposeView, x: Float, y: Float) {
