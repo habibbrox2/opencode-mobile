@@ -595,11 +595,11 @@ private class SpeechSetup(private val context: Context) {
             val elapsed = (SystemClock.uptimeMillis() - started).milliseconds
             delay(INSTALL_POLL)
             val support = support(onDevice = true) ?: break
-            if (support.installedOnDeviceLanguages.any { it.equals(language, ignoreCase = true) }) {
+            if (support.installedOnDevice.any { it.equals(language, ignoreCase = true) }) {
                 AppLog.voice.info("dictation_language_installed waited=${elapsed.inWholeMilliseconds}ms")
                 return true
             }
-            val pending = support.pendingOnDeviceLanguages.any { it.equals(language, ignoreCase = true) }
+            val pending = support.pendingOnDevice.any { it.equals(language, ignoreCase = true) }
             if (!pending && elapsed > INSTALL_GRACE) break
         }
         AppLog.voice.notice("dictation_language_not_installed")
