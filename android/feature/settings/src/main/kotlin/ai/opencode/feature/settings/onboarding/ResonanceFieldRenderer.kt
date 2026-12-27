@@ -424,6 +424,7 @@ internal class ResonanceFieldRenderer {
         worker = null
     }
 
+    @RequiresApi(33)
     private fun drawFrameShader(canvas: Canvas, frame: ResonanceFieldFrame, width: Float, height: Float) {
         val ground = ResonanceShaders33.ground
         val mark = ResonanceShaders33.mark
