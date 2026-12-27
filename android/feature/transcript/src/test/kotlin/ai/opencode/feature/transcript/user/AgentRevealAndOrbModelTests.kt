@@ -76,7 +76,7 @@ class AgentRevealAndOrbModelTests {
         val deeper = agentRevealGlowAlpha(depthPt = 7f, innerGlow = 0.7f)
         assertTrue(deeper < atEdge)
         assertEquals(0.7f * kotlin.math.exp(-1.0).toFloat(), deeper, 0.001f)
-        assertEquals(0f, agentRevealGlowAlpha(depthPt = 0f, innerGlow = 0f), 0.0)
+        assertEquals(0.0, agentRevealGlowAlpha(depthPt = 0f, innerGlow = 0f).toDouble(), 0.0)
     }
 
     @Test fun canvasFallbackRadiiMatchTheShaderUniforms() {
@@ -84,9 +84,9 @@ class AgentRevealAndOrbModelTests {
         val tight = UserMessageRun.tightRadius.value
         assertEquals(listOf(full, full, full, full).toString(), agentRevealRadii(UserSurfaceCorners.round).toList().toString())
         val joined = agentRevealRadii(UserSurfaceCorners(top = true, bottom = true))
-        assertEquals(full, joined[0], 0.0)
-        assertEquals(full, joined[1], 0.0)
-        assertEquals(tight, joined[2], 0.0)
-        assertEquals(tight, joined[3], 0.0)
+        assertEquals(full.toDouble(), joined[0].toDouble(), 0.0)
+        assertEquals(full.toDouble(), joined[1].toDouble(), 0.0)
+        assertEquals(tight.toDouble(), joined[2].toDouble(), 0.0)
+        assertEquals(tight.toDouble(), joined[3].toDouble(), 0.0)
     }
 }
