@@ -1,5 +1,5 @@
-import android.os.Build
 package ai.opencode.feature.session.agentactivity
+import android.os.Build
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush

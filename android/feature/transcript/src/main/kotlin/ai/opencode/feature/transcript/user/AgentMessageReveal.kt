@@ -1,5 +1,5 @@
-import android.os.Build
 package ai.opencode.feature.transcript.user
+import android.os.Build
 
 import ai.opencode.core.motion.rememberReduceMotion
 import ai.opencode.core.ui.OpenCodeTheme
