@@ -567,7 +567,14 @@ private class SpeechSetup(private val context: Context) {
     }
 
     /** Downloads the on-device model for [language]: true installed, null scheduled, false when it won't be there. */
-    private suspend fun install(language: String): Boolean? = withContext(Dispatchers.Main) {
+    private suspend fun install(language: String): Boolean? {
+        // triggerModelDownload is API 33; below it there is nothing to install (setup never asks).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return install33(language)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private suspend fun install33(language: String): Boolean? = withContext(Dispatchers.Main) {
         val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
         try {
