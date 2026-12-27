@@ -147,7 +147,7 @@ jobs:
           sha256sum -c "opencode-android-${SHORT}.apk.sha256" || { echo "::error::APK checksum mismatch"; fail=1; }
           aapt2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
           badging="$("$aapt2" dump badging "opencode-android-${SHORT}.apk" 2>&1)"
-          echo "$badging" | grep -E "minSdkVersion|sdkVersion|targetSdkVersion" | sed 's/^/::warning::badging: /' || true
+          echo "$badging" | grep -E "minSdkVersion|sdkVersion|targetSdkVersion|launchable-activity" | sed 's/^/::warning::badging: /' || true
           if ! grep -Eq "minSdkVersion:'31'|sdkVersion:'31'" <<< "$badging"; then
             manifest="$("$aapt2" dump xmltree "opencode-android-${SHORT}.apk" AndroidManifest.xml 2>&1)"
             echo "$manifest" | grep -i "minSdk" | sed 's/^/::warning::manifest: /' || true
@@ -173,26 +173,28 @@ jobs:
           api-level: 31
           target: google_apis
           arch: x86_64
-          cores: 4
           emulator-boot-timeout: 900
+          pre-emulator-launch-script: |
+            echo "::warning::pre-launch: avd-home=${ANDROID_AVD_HOME}"
+            ls "${ANDROID_AVD_HOME}" | sed 's/^/::warning::pre-launch ls: /'
+            "$ANDROID_HOME/emulator/emulator" -version 2>&1 | head -2 | sed 's/^/::warning::emulator: /'
           profile: pixel_6
           disable-animations: true
           script: |
-            set -e
+            echo "::warning::stage: devices"
             adb devices
-            adb shell getprop ro.build.version.sdk
-            adb shell getprop sys.boot_completed | tee /dev/stderr
+            echo "::warning::stage: sdk=$(adb shell getprop ro.build.version.sdk 2>&1) boot=$(adb shell getprop sys.boot_completed 2>&1)"
+            echo "::warning::stage: install"
             adb install -r "opencode-android-${SHORT}.apk"
+            echo "::warning::stage: install ok"
+            echo "::warning::stage: am start"
             adb shell am start -W -n ai.opencode.mobilecode.debug/ai.opencode.app.MainActivity
+            echo "::warning::stage: am start returned"
             sleep 8
-            pid="$(adb shell pidof ai.opencode.mobilecode.debug || true)"
-            if [ -z "$pid" ]; then
-              adb logcat -d > api31-logcat.txt || true
-              adb shell dumpsys activity activities > api31-activities.txt || true
-              echo "::error::The app did not stay running on API 31 (logcat uploaded)."
-              exit 1
-            fi
-            echo "Launched on API 31 (pid $pid)."
+            adb logcat -d -t 300 2>/dev/null | grep -E "FATAL|AndroidRuntime|Process: ai.opencode" | head -8 | sed 's/^/::warning::logcat: /' || true
+            echo "::warning::stage: pid=$(adb shell pidof ai.opencode.mobilecode.debug 2>&1)"
+            test -n "$(adb shell pidof ai.opencode.mobilecode.debug)" || { adb logcat -d > api31-logcat.txt; adb shell dumpsys activity activities > api31-activities.txt; echo "::error::The app did not stay running on API 31 (logcat uploaded)."; exit 1; }
+            echo "::warning::stage: app alive on API 31"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
