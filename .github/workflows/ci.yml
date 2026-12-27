@@ -89,6 +89,7 @@ jobs:
           scripts/check.sh > check.log 2>&1 || code=$?
           if [ "$code" -ne 0 ]; then
             grep -E "^e: |Error:|error:|NewApi|Call requires|FAILURE|What went wrong|Unresolved|FAILED|AssertionError|Lint found" check.log | head -50 | sed 's/^/::error::/' || true
+            find . -name "lint-results-*.txt" -path "*reports*" | head -5 | xargs grep -h "Error:" 2>/dev/null | head -40 | sed 's/^/::error::/' || true
             echo "--- check.log tail ---"
             tail -30 check.log
           fi
