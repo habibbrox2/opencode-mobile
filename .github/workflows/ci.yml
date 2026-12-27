@@ -163,12 +163,15 @@ jobs:
           api-level: 31
           target: google_apis
           arch: x86_64
+          emulator-boot-timeout: 900
+          emulator-cores: 4
           profile: pixel_6
           disable-animations: true
           script: |
             set -e
-            adb wait-for-device
-            adb shell getprop sys.boot_completed
+            adb devices
+            adb shell getprop ro.build.version.sdk
+            adb shell getprop sys.boot_completed | tee /dev/stderr
             adb install -r "opencode-android-${SHORT}.apk"
             adb shell am start -W -n ai.opencode.mobilecode.debug/ai.opencode.app.MainActivity
             sleep 8
