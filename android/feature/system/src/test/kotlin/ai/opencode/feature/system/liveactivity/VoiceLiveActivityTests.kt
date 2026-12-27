@@ -405,7 +405,6 @@ class VoiceLiveActivityFrameworkTests {
                 addAction(LiveActivityActionReceiver.ACTION_END_CALL)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
-            null,
         )
         val commands = async(start = CoroutineStart.UNDISPATCHED) { LiveActivityCommands.voiceCall.stream().take(2).toList() }
         repeat(5) { yield() }

@@ -29,7 +29,6 @@ class DictationLiveActivityTests {
             LiveActivityActionReceiver(),
             IntentFilter(LiveActivityActionReceiver.ACTION_STOP_DICTATION),
             ContextCompat.RECEIVER_NOT_EXPORTED,
-            null,
         )
         val command = async(start = CoroutineStart.UNDISPATCHED) { LiveActivityCommands.dictation.stream().first() }
         repeat(5) { yield() }
