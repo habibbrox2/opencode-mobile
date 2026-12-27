@@ -127,6 +127,16 @@ class ComposerKeyboardProgressTests {
         val view = ComposeView(activity)
         activity.setContentView(view)
         var shows = 0
+        // The insets change reaches the focused field's show() on a later frame, and the
+        // Robolectric frame clock runs on real time: poll (bounded) instead of racing it.
+        fun awaitShows(expected: Int) {
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (shows < expected && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+        }
         val keys = object : SoftwareKeyboardController {
             override fun show() { shows++ }
             override fun hide() {}
@@ -163,7 +173,7 @@ class ComposerKeyboardProgressTests {
         val onControlsChanged = controller.javaClass.getMethod("onControlsChanged", controls.javaClass)
         val showsAfterFocus = shows
         onControlsChanged.invoke(controller, controls)
-        pumpFrames()
+        awaitShows(showsAfterFocus + 1)
         assertEquals(showsAfterFocus + 1, shows)
         onControlsChanged.invoke(controller, noControls)
         onControlsChanged.invoke(controller, controls)
@@ -174,9 +184,14 @@ class ComposerKeyboardProgressTests {
         assertEquals(0, (listeners.get(controller) as List<*>).size)
     }
 
-    /** The insets change reaches the fields' effects on a later frame; pump some before reading state. */
+    /** Lets a few real frames run so any late show() would land before the count is read. */
     private fun pumpFrames() {
-        repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        val deadline = System.nanoTime() + 500_000_000L
+        while (System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun tap(view: ComposeView, x: Float, y: Float) {
