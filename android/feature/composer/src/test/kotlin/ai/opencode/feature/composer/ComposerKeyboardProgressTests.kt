@@ -128,16 +128,20 @@ class ComposerKeyboardProgressTests {
         activity.setContentView(view)
         var shows = 0
         // The focused field takes focus (and asks for the keys) from a LaunchedEffect that
-        // awaits a frame, and Robolectric's choreographer runs on the paused scheduler clock:
-        // advance virtual time until that effect has run instead of racing it. The fields'
-        // controllable-insets listener asks only while focused (and only once), so the poke
-        // at the controller must come after the focus effect, not before it.
+        // awaits a frame. Drive both clocks until that effect has run: Robolectric's paused
+        // scheduler (idleFor) and real time (sleep), since the choreographer's frame callbacks
+        // follow the system clock while the looper follows the scheduler's, and either alone
+        // can starve the frame under load. The fields' controllable-insets listener asks only
+        // while focused (and only once), so the poke at the controller must come after the
+        // focus effect, not before it.
         fun awaitShows(expected: Int) {
-            repeat(200) {
-                if (shows >= expected) return
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (shows < expected && System.nanoTime() < deadline) {
                 shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS)
                 shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
             }
+            shadowOf(Looper.getMainLooper()).idle()
         }
         val keys = object : SoftwareKeyboardController {
             override fun show() { shows++ }
@@ -161,6 +165,7 @@ class ComposerKeyboardProgressTests {
         // Let the focused field take focus first: its effect asks for the keys (one show),
         // after which the poke below must produce exactly one more.
         awaitShows(1)
+        assertEquals(1, shows)
 
         val ime = android.view.WindowInsets.Type.ime()
         val imeId = Class.forName("android.view.InsetsSource").getDeclaredField("ID_IME").getInt(null)
@@ -248,14 +253,27 @@ class ComposerKeyboardProgressTests {
                 ComposerTextInput(text = "", onTextChange = {}, isFocused = true, onFocusedChange = {}, expanded = false, onImagePaste = {})
             }
         }
-        shadowOf(Looper.getMainLooper()).idle()
+        // The field takes focus from a frame effect; drive both clocks until it lands.
         val root = view.getChildAt(0)
-        val field = (root as RootForTest).semanticsOwner
-            .getAllSemanticsNodes(mergingEnabled = false)
-            .first { SemanticsActions.PasteText in it.config }
-        assertTrue(field.config[SemanticsProperties.Focused])
-        root.forceAccessibilityForTesting(true)
-        assertNull(root.accessibilityNodeProvider.createAccessibilityNodeInfo(field.id))
+        val deadline = System.nanoTime() + 10_000_000_000L
+        var field = runCatching {
+            (root as RootForTest).semanticsOwner.getAllSemanticsNodes(mergingEnabled = false)
+                .firstOrNull { SemanticsActions.PasteText in it.config && it.config[SemanticsProperties.Focused] }
+        }.getOrNull()
+        while (field == null && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+            field = runCatching {
+                (root as RootForTest).semanticsOwner.getAllSemanticsNodes(mergingEnabled = false)
+                    .firstOrNull { SemanticsActions.PasteText in it.config && it.config[SemanticsProperties.Focused] }
+            }.getOrNull()
+        }
+        assertNotNull(field)
+        val focusedField = field!!
+        assertTrue(focusedField.config[SemanticsProperties.Focused])
+        (root as RootForTest).forceAccessibilityForTesting(true)
+        assertNull(root.accessibilityNodeProvider.createAccessibilityNodeInfo(focusedField.id))
         assertNotNull(root.accessibilityNodeProvider.createAccessibilityNodeInfo(AccessibilityNodeProvider.HOST_VIEW_ID))
     }
     @Implements(ClipboardManager::class)
