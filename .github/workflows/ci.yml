@@ -155,6 +155,16 @@ jobs:
           fi
           exit "$fail"
 
+      # On ubuntu-24.04 the runner user cannot open /dev/kvm, so the emulator drops to slow
+      # software emulation and never finishes booting; open the device up before launching.
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules || true
+          sudo udevadm trigger --name-match=kvm || true
+          sudo chmod 666 /dev/kvm 2>/dev/null || true
+          echo "::warning::kvm: $(ls -l /dev/kvm 2>&1) groups=$(id -Gn)"
+
       # Android 12 (API 31) cannot load RuntimeShader (API 33): installs and launches the debug
       # APK with its Canvas fallbacks, and keeps the logcat when startup fails.
       - name: Install and launch on an Android 12 emulator
@@ -163,8 +173,8 @@ jobs:
           api-level: 31
           target: google_apis
           arch: x86_64
+          cores: 4
           emulator-boot-timeout: 900
-          emulator-cores: 4
           profile: pixel_6
           disable-animations: true
           script: |
