@@ -145,9 +145,11 @@ jobs:
         run: |
           fail=0
           sha256sum -c "opencode-android-${SHORT}.apk.sha256" || { echo "::error::APK checksum mismatch"; fail=1; }
-          badging="$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "opencode-android-${SHORT}.apk" 2>&1)"
-          echo "$badging" | grep -E "sdkVersion|targetSdkVersion" | sed 's/^/::warning::badging: /' || true
-          grep -q "sdkVersion:'31'" <<< "$badging" || { echo "::error::APK does not declare minSdk 31"; fail=1; }
+          aapt2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          "$aapt2" dump badging "opencode-android-${SHORT}.apk" 2>&1 | head -6 | sed 's/^/::warning::badging: /' || true
+          manifest="$("$aapt2" dump xmltree "opencode-android-${SHORT}.apk" AndroidManifest.xml 2>&1)"
+          echo "$manifest" | grep "minSdkVersion" | sed 's/^/::warning::manifest: /' || true
+          grep -q "android:minSdkVersion(0x0101020c)=(type 0x10)0x1f" <<< "$manifest" || { echo "::error::APK does not declare minSdk 31"; fail=1; }
           exit "$fail"
 
       # Android 12 (API 31) cannot load RuntimeShader (API 33): installs and launches the debug
